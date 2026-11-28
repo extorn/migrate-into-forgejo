@@ -626,6 +626,52 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
             ],
         )
 
+    def test_public_key_reader_paginates_user_keys(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        source.gitlab_api = SimpleNamespace()
+        first_page = [SimpleNamespace(title="key-1"), SimpleNamespace(title="key-2")]
+        second_page = [SimpleNamespace(title="key-3")]
+        user = SimpleNamespace(
+            keys=SimpleNamespace(
+                list=Mock(side_effect=[first_page, second_page])
+            )
+        )
+
+        keys = list(source._iter_all_public_keys_of_user(user))
+
+        self.assertEqual(keys, first_page + second_page)
+        self.assertEqual(
+            user.keys.list.call_args_list,
+            [
+                unittest.mock.call(page=1, per_page=2),
+                unittest.mock.call(page=2, per_page=2),
+            ],
+        )
+
+    def test_gpg_key_reader_paginates_user_keys(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        source.gitlab_api = SimpleNamespace()
+        first_page = [SimpleNamespace(key_id="key-1"), SimpleNamespace(key_id="key-2")]
+        second_page = [SimpleNamespace(key_id="key-3")]
+        user = SimpleNamespace(
+            gpgkeys=SimpleNamespace(
+                list=Mock(side_effect=[first_page, second_page])
+            )
+        )
+
+        keys = list(source._iter_all_gpg_keys_of_user(user))
+
+        self.assertEqual(keys, first_page + second_page)
+        self.assertEqual(
+            user.gpgkeys.list.call_args_list,
+            [
+                unittest.mock.call(page=1, per_page=2),
+                unittest.mock.call(page=2, per_page=2),
+            ],
+        )
+
     def test_system_user_conversion_includes_avatar_and_keys(self):
         source = object.__new__(GitLabMigrationSource)
         source.source_system = "GitLab"
@@ -650,7 +696,8 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
             SimpleNamespace(title="laptop", key="ssh-ed25519 public-key")
         ])
         source._iter_all_gpg_keys_of_user = Mock(return_value=[
-            SimpleNamespace(key_id="ABC123", public_key="armored-key")
+            SimpleNamespace(key_id="ABC123", public_key="armored-key"),
+            SimpleNamespace(key_id="DEF456", key="fallback-key"),
         ])
 
         users = source._list_system_users_uncached()
@@ -668,7 +715,10 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
                 (key.name, key.armored_public_key, key.armored_signature)
                 for key in user.gpg_keys
             ],
-            [("ABC123", "armored-key", None)],
+            [
+                ("ABC123", "armored-key", None),
+                ("DEF456", "fallback-key", None),
+            ],
         )
         source._item_put.assert_called_once_with("gitlab/items/users/7", user)
 
