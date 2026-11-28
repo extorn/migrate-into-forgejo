@@ -3,6 +3,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import sys
 import time
 import types
 import typing
@@ -79,10 +80,18 @@ def dataclass_from_dict(value, cls):
     if value is None:
         return None
     if dataclasses.is_dataclass(cls):
+        try:
+            resolved_types = typing.get_type_hints(
+                cls,
+                globalns=vars(sys.modules[cls.__module__]),
+                localns=None,
+            )
+        except (NameError, TypeError):
+            resolved_types = {}
         return cls(**{
             field.name: _decode_field(
                 value.get(field.name),
-                field.type,
+                resolved_types.get(field.name, field.type),
             )
             for field in dataclasses.fields(cls)
         })

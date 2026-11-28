@@ -49,6 +49,26 @@ and you call the scripts using `--help`:
 
 *   `./migrate.py --help`
 *   `./purge_forgejo.py --help` **Note**: Use this to wipe certain types of, or all, data from the .migrate.ini defined Forgejo instance
+
+## Running the tests
+
+The test suite uses Python's built-in `unittest` module, so no test framework
+installation is required.
+
+Create or activate the project virtual environment, then run:
+
+```powershell
+& .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Run one test module while developing:
+
+```powershell
+& .\.venv\Scripts\python.exe -m unittest tests.test_source_adapters -v
+```
+
+The tests use mocks for GitLab and Forgejo API calls, so they do not require a
+running server or live credentials. **Note**: Use this to wipe certain types of, or all, data from the .migrate.ini defined Forgejo instance
 *   `./create_push_mirrors.py --help`  **NOTE**: **I have not used this script, it might work, it might not. It ONLY supports GitLab**
 
 The migration CLI also supports:
