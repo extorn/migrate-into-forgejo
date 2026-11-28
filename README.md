@@ -80,6 +80,8 @@ The migration CLI also supports:
 Attachment downloads are cached and existing Forgejo attachments are reused when a
 rerun encounters the same file. Archived repositories are scanned first and only
 temporarily unarchived when linked files need to be migrated.
+GitHub attachment matching covers issue uploads, user images, and repository
+assets/files links, including GitHub Enterprise URLs configured as the source.
 
 ## Configuration Files
 

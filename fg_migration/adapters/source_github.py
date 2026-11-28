@@ -490,10 +490,20 @@ class GitHubMigrationSource(MigrationSource):
         )
 
     def upload_link_pattern(self) -> re.Pattern:
+        configured_host = urlsplit(self.config.GITHUB_URL).netloc
+        hosts = "|".join(
+            re.escape(host)
+            for host in dict.fromkeys(("github.com", configured_host))
+            if host
+        )
+        github_host = rf"(?:{hosts})"
+        filename = r"(?P<filename>[^/\s()<>\"'\[\]?#]+)"
         return re.compile(
-            r"(?P<secret>https://[^/\s]+/(?:[^/\s]+/)*"
-            r"(?:assets|user-attachments/assets)/"
-            r"[^\s()<>\"'\[\]?]+)"
+            r"(?P<secret>https://(?:"
+            rf"{github_host}/user-attachments/(?:assets|files/\d+)"
+            rf"|(?:private-)?user-images\.githubusercontent\.com/\d+"
+            rf"|{github_host}/[^/\s()<>\"'\[\]]+/[^/\s()<>\"'\[\]]+/(?:assets|files)/\d+"
+            rf")/{filename}(?:\?[^\s()<>\"'\[\]]*)?)"
         )
 
     def download_upload(

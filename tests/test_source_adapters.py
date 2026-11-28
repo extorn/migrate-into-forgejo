@@ -172,6 +172,29 @@ class GitHubApiTests(unittest.TestCase):
 
 
 class GitHubSourceBehaviorTests(unittest.TestCase):
+    def test_upload_link_pattern_covers_github_upload_formats(self):
+        source = object.__new__(GitHubMigrationSource)
+        source.config = SimpleNamespace(
+            GITHUB_URL="https://github.enterprise.example",
+        )
+        pattern = source.upload_link_pattern()
+        urls = [
+            "https://github.com/user-attachments/assets/abc-123",
+            "https://github.com/user-attachments/files/42/report.pdf",
+            "https://user-images.githubusercontent.com/123/abc.png",
+            "https://private-user-images.githubusercontent.com/123/abc.png",
+            "https://github.com/acme/project/assets/123/abc.png",
+            "https://github.com/acme/project/files/42/report.pdf",
+            "https://github.enterprise.example/user-attachments/files/42/report.pdf",
+            "https://github.enterprise.example/acme/project/assets/123/abc.png",
+        ]
+
+        for url in urls:
+            with self.subTest(url=url):
+                match = pattern.search(f"Uploaded file: {url}")
+                self.assertIsNotNone(match)
+                self.assertEqual(match.group("secret"), url)
+
     def test_cached_repository_item_prevents_rebuild(self):
         cached_repo = CanonicalRepo(
             is_individual=False,
