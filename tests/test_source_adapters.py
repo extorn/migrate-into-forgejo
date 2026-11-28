@@ -603,6 +603,36 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
             [7, 8],
         )
 
+    def test_non_admin_user_enumeration_skips_unavailable_profiles(self):
+        source = object.__new__(GitLabMigrationSource)
+        group = SimpleNamespace(full_path="engineering")
+        source.gitlab_api = SimpleNamespace(
+            user=SimpleNamespace(is_admin=False),
+            users=SimpleNamespace(
+                get=Mock(side_effect=[
+                    gitlab.GitlabError("profile unavailable"),
+                    SimpleNamespace(id=8, username="bob"),
+                ])
+            ),
+        )
+        source._iter_all_projects = Mock(return_value=[])
+        source._iter_all_groups = Mock(return_value=[group])
+        source._iter_all_members_of_group = Mock(return_value=[
+            SimpleNamespace(id=7, username="alice"),
+            SimpleNamespace(id=8, username="bob"),
+        ])
+
+        users = list(source._iter_all_users())
+
+        self.assertEqual(
+            [(user.id, user.username) for user in users],
+            [(8, "bob")],
+        )
+        self.assertEqual(
+            [call.args[0] for call in source.gitlab_api.users.get.call_args_list],
+            [7, 8],
+        )
+
     def test_admin_user_enumeration_uses_paginated_user_api(self):
         source = object.__new__(GitLabMigrationSource)
         source.gitlab_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
@@ -746,6 +776,30 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
         self.assertEqual(users, [])
         source._item_put.assert_not_called()
         source._iter_all_gpg_keys_of_user.assert_not_called()
+
+    def test_configured_system_user_is_not_converted(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.source_system = "GitLab"
+        source.gitlab_migration_config = SimpleNamespace(
+            IGNORE_GITLAB_SYSTEM_USERS=True
+        )
+        source._iter_all_users = Mock(return_value=[
+            SimpleNamespace(id=7, username="ghost", avatar_url=None)
+        ])
+        source._item_get = Mock(return_value=None)
+        source._item_put = Mock()
+        source._is_ignore_gitlab_user = Mock(return_value=True)
+        source._build_or_extract_email = Mock()
+        source._iter_all_public_keys_of_user = Mock()
+        source._iter_all_gpg_keys_of_user = Mock()
+
+        users = source._list_system_users_uncached()
+
+        self.assertEqual(users, [])
+        source._build_or_extract_email.assert_not_called()
+        source._iter_all_public_keys_of_user.assert_not_called()
+        source._iter_all_gpg_keys_of_user.assert_not_called()
+        source._item_put.assert_not_called()
 
     def test_group_extraction_omits_ignored_system_users(self):
         source = object.__new__(GitLabMigrationSource)
