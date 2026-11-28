@@ -17,6 +17,8 @@ class MigrationConfig:
     ALLOW_FUZZY_AUTH_DOWNGRADE:bool
     ALLOW_FUZZY_AUTH_UPGRADE:bool
     ACCESS_MAPPING_STRATEGY:str
+    UPDATE_EXISTING_USER_AVATARS:bool
+    RESET_MISSING_USER_AVATARS:bool
 
     @classmethod
     def from_config(cls, config:configparser.RawConfigParser, section:str="migrate"):
@@ -41,7 +43,12 @@ class MigrationConfig:
                                                            fallback=False),
             ALLOW_FUZZY_AUTH_UPGRADE = config.getboolean(section, option="allow_fuzzy_auth_upgrade",
                                                          fallback=False),
-            ACCESS_MAPPING_STRATEGY = config.get(section, option="access_mapping_strategy", fallback="access_level")
+            ACCESS_MAPPING_STRATEGY = config.get(
+                section, option="access_mapping_strategy", fallback="access_level"),
+            UPDATE_EXISTING_USER_AVATARS = config.getboolean(
+                section, option="update_existing_user_avatars", fallback=False),
+            RESET_MISSING_USER_AVATARS = config.getboolean(
+                section, option="reset_missing_user_avatars", fallback=False),
         )
 
 @dataclass(frozen=True)

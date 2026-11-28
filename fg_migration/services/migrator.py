@@ -435,28 +435,30 @@ class Migrator:
                 # something went wrong with the user import. can't do any more for this user.
                 continue
 
-            if has_avatar:
-                if user.password is None:
-                    # Password will be none in event the user already exists. We can't help that.
-                    fg_print.error(f"Unable to import avatar for user {user.username}"
-                                   f" as this is only possible for newly created users")
-                    continue
+            is_new_user = user.password is not None
+            should_update = is_new_user or self.migration_config.UPDATE_EXISTING_USER_AVATARS
 
-                try:
-                    session = self.fg_api_builder.build_session(user.username, user.password)
-                    avatar_b64 = self._image_url_to_base64(user.avatar_url)
-                    url = f"{self.fg_api_builder.config.FORGEJO_API_URL}/user/avatar"
-                    response = session.post(url = url, json={"image": avatar_b64})
-                    response.raise_for_status()
-                    fg_print.info(f"Imported avatar for user {user.username}")
-                    session.close()
-                    #NOTE: now update force user to change password on next login
-                    self.migration_dest.forgejo_force_password_change(user=user)
+            if should_update:
+                if has_avatar:
+                    image = self._download_avatar(user.avatar_url)
+                    if image is not None:
+                        if self.migration_dest.forgejo_set_user_avatar(
+                            user.get_safe_username(), image
+                        ):
+                            fg_print.info(f"Imported avatar for user {user.username}")
+                    elif self.migration_config.RESET_MISSING_USER_AVATARS:
+                        if self.migration_dest.forgejo_delete_user_avatar(
+                            user.get_safe_username()
+                        ):
+                            fg_print.info(f"Reset avatar for user {user.username}")
+                elif self.migration_config.RESET_MISSING_USER_AVATARS:
+                    if self.migration_dest.forgejo_delete_user_avatar(
+                        user.get_safe_username()
+                    ):
+                        fg_print.info(f"Reset avatar for user {user.username}")
 
-                except requests.RequestException as ex:
-                    fg_print.error(
-                        f"Unable to import avatar for user {user.username}: {ex}"
-                    )
+            if is_new_user and has_avatar:
+                self.migration_dest.forgejo_force_password_change(user=user)
 
             # import public keys if possible
             self._import_user_keys(user=user)
@@ -495,13 +497,26 @@ class Migrator:
 
 
     def _image_url_to_base64(self, url) -> str|None:
+        image = self._download_avatar(url)
+        if image is None:
+            return None
+        return base64.b64encode(image).decode("utf-8")
+
+
+    def _download_avatar(self, url: str) -> bytes|None:
         try:
-            response = requests.get(url, timeout=10)
+            response = requests.get(url, timeout=60)
             response.raise_for_status()
-
-            return base64.b64encode(response.content).decode("utf-8")
-
-        except requests.RequestException:
+            content_type = response.headers.get("Content-Type", "")
+            if not content_type.startswith("image/"):
+                fg_print.warning(
+                    f"Avatar at {url} returned unsupported content type "
+                    f"{content_type or 'unknown'}"
+                )
+                return None
+            return response.content
+        except requests.RequestException as e:
+            fg_print.warning(f"Unable to download avatar {url}: {e}")
             return None
 
 

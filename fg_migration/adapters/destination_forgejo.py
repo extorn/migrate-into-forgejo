@@ -1,4 +1,5 @@
 """This is a Series of classes directly involved in the updating of Forgejo as a destination"""
+import base64
 from copy import deepcopy
 import os
 import random
@@ -335,9 +336,32 @@ class ForgejoDestination:
             return True
         except NotFoundError:
             return False
+
+
+    def forgejo_set_user_avatar(self, username: str, image: bytes) -> bool:
+        try:
+            self.fg_api.user.update_avatar(
+                image=base64.b64encode(image).decode("ascii"),
+                request_options=self._build_forgejo_sudo_request_options(username),
+            )
+            return True
         except (ApiError, RequestException) as e:
             detail = self._get_exception_detail(e)
-            fg_print.info(f"User {username} not found in Forgejo, importing! {detail}")
+            fg_print.error(f"Failed to upload avatar for user {username}: {detail}",
+                           f"Failed to upload avatar for user {username}")
+            return False
+
+
+    def forgejo_delete_user_avatar(self, username: str) -> bool:
+        try:
+            self.fg_api.user.delete_avatar(
+                request_options=self._build_forgejo_sudo_request_options(username)
+            )
+            return True
+        except (ApiError, RequestException) as e:
+            detail = self._get_exception_detail(e)
+            fg_print.error(f"Failed to reset avatar for user {username}: {detail}",
+                           f"Failed to reset avatar for user {username}")
             return False
 
 

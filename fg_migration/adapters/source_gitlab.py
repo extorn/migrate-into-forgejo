@@ -3,6 +3,7 @@ from copy import copy
 import os
 import re
 from typing import Iterator, override
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import gitlab  # pip install python-gitlab
 import gitlab.v4 # pylint: disable=no-name-in-module
@@ -215,6 +216,16 @@ class GitLabMigrationSource(MigrationSource):
 
     def _is_gitlab_admin(self) -> bool:
         return bool(getattr(self.gitlab_api.user, "is_admin", False))
+
+
+    @staticmethod
+    def _avatar_download_url(avatar_url: str | None) -> str | None:
+        if not avatar_url:
+            return None
+        parts = urlsplit(avatar_url)
+        query = dict(parse_qsl(parts.query))
+        query.update({"s": "512", "d": "404"})
+        return parts._replace(query=urlencode(query)).geturl()
 
 
     def _iter_all_gpg_keys_of_user(self,
@@ -685,7 +696,7 @@ class GitLabMigrationSource(MigrationSource):
 
                 avatar_url : str | None
                 try:
-                    avatar_url = user.avatar_url
+                    avatar_url = self._avatar_download_url(user.avatar_url)
                 except AttributeError:
                     avatar_url = None
 

@@ -173,6 +173,12 @@ source=gitlab
 # Note: I recommend that you create a user just for the migration process if using strategy: preserve_existing_teams
 #access_mapping_strategy=access_level
 
+### If True, update avatars for users that already exist in Forgejo
+#update_existing_user_avatars=False
+
+### If True, reset existing Forgejo avatars when the source user has no usable avatar
+#reset_missing_user_avatars=False
+
 
 
 [migrate.gitlab]
