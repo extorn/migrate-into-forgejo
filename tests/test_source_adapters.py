@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 import requests
 import gitlab
 
+from fg_migration.adapters.gitlab_types import IterativeFetchError
 from fg_migration.adapters.source_github import GitHubApi, GitHubError, GitHubMigrationSource
 from fg_migration.adapters.source_gitlab import GitLabMigrationSource
 from fg_migration.core.config_types import GitHubConfig
@@ -424,6 +425,143 @@ class GitHubSourceBehaviorTests(unittest.TestCase):
 
 
 class GitLabSourceBehaviorTests(unittest.TestCase):
+    def test_non_admin_user_enumeration_deduplicates_visible_members(self):
+        source = object.__new__(GitLabMigrationSource)
+        project = SimpleNamespace(path_with_namespace="group/project")
+        incomplete_project = SimpleNamespace(
+            path_with_namespace="group/incomplete"
+        )
+        group = SimpleNamespace(full_path="group")
+        source.gitlab_api = SimpleNamespace(
+            user=SimpleNamespace(is_admin=False),
+            users=SimpleNamespace(
+                get=Mock(side_effect=lambda user_id: SimpleNamespace(
+                    id=user_id,
+                    username={7: "alice", 8: "bob"}[user_id],
+                ))
+            ),
+        )
+        source._iter_all_projects = Mock(
+            return_value=[project, incomplete_project]
+        )
+        source._iter_all_members_of_project = Mock(
+            side_effect=[
+                [SimpleNamespace(id=7, username="alice")],
+                IterativeFetchError("project members unavailable"),
+            ]
+        )
+        source._iter_all_groups = Mock(return_value=[group])
+        source._iter_all_members_of_group = Mock(return_value=[
+            SimpleNamespace(id=7, username="alice"),
+            SimpleNamespace(id=7, username="alice"),
+            SimpleNamespace(id=8, username="bob"),
+        ])
+
+        users = list(source._iter_all_users())
+
+        self.assertEqual(
+            [(user.id, user.username) for user in users],
+            [(7, "alice"), (8, "bob")],
+        )
+        self.assertEqual(
+            [call.args[0] for call in source.gitlab_api.users.get.call_args_list],
+            [7, 8],
+        )
+
+    def test_admin_user_enumeration_uses_paginated_user_api(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        first_page = [SimpleNamespace(id=1), SimpleNamespace(id=2)]
+        second_page = [SimpleNamespace(id=3)]
+        source.gitlab_api = SimpleNamespace(
+            user=SimpleNamespace(is_admin=True),
+            users=SimpleNamespace(
+                list=Mock(side_effect=[first_page, second_page])
+            ),
+        )
+
+        users = list(source._iter_all_users())
+
+        self.assertEqual(users, first_page + second_page)
+        self.assertEqual(
+            source.gitlab_api.users.list.call_args_list,
+            [
+                unittest.mock.call(page=1, per_page=2),
+                unittest.mock.call(page=2, per_page=2),
+            ],
+        )
+
+    def test_system_user_conversion_includes_avatar_and_keys(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.source_system = "GitLab"
+        source._iter_all_users = Mock(return_value=[
+            SimpleNamespace(
+                id=7,
+                username="alice",
+                name="Alice Example",
+                avatar_url="https://gitlab.example/avatar.png",
+            )
+        ])
+        source._item_get = Mock(return_value=None)
+        source._item_put = Mock()
+        source._is_ignore_gitlab_user = Mock(return_value=False)
+        source._avatar_download_url = Mock(
+            return_value="https://gitlab.example/avatar.png"
+        )
+        source._build_or_extract_email = Mock(
+            return_value="alice@example.com"
+        )
+        source._iter_all_public_keys_of_user = Mock(return_value=[
+            SimpleNamespace(title="laptop", key="ssh-ed25519 public-key")
+        ])
+        source._iter_all_gpg_keys_of_user = Mock(return_value=[
+            SimpleNamespace(key_id="ABC123", public_key="armored-key")
+        ])
+
+        users = source._list_system_users_uncached()
+
+        self.assertEqual(len(users), 1)
+        user = users[0]
+        self.assertEqual(user.username, "alice")
+        self.assertEqual(user.full_name, "Alice Example")
+        self.assertEqual(user.email, "alice@example.com")
+        self.assertEqual(user.avatar_url, "https://gitlab.example/avatar.png")
+        self.assertEqual([(key.name, key.key) for key in user.keys],
+                         [("laptop", "ssh-ed25519 public-key")])
+        self.assertEqual(
+            [
+                (key.name, key.armored_public_key, key.armored_signature)
+                for key in user.gpg_keys
+            ],
+            [("ABC123", "armored-key", None)],
+        )
+        source._item_put.assert_called_once_with("gitlab/items/users/7", user)
+
+    def test_system_user_is_skipped_when_key_fetch_fails(self):
+        source = object.__new__(GitLabMigrationSource)
+        source._iter_all_users = Mock(return_value=[
+            SimpleNamespace(
+                id=7,
+                username="alice",
+                avatar_url=None,
+            )
+        ])
+        source._item_get = Mock(return_value=None)
+        source._item_put = Mock()
+        source._is_ignore_gitlab_user = Mock(return_value=False)
+        source._avatar_download_url = Mock(return_value=None)
+        source._build_or_extract_email = Mock(return_value="alice@example.com")
+        source._iter_all_public_keys_of_user = Mock(
+            side_effect=IterativeFetchError("keys unavailable")
+        )
+        source._iter_all_gpg_keys_of_user = Mock()
+
+        users = source._list_system_users_uncached()
+
+        self.assertEqual(users, [])
+        source._item_put.assert_not_called()
+        source._iter_all_gpg_keys_of_user.assert_not_called()
+
     def test_group_extraction_omits_ignored_system_users(self):
         source = object.__new__(GitLabMigrationSource)
         source.gitlab_migration_config = SimpleNamespace(

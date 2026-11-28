@@ -249,7 +249,7 @@ class GitLabMigrationSource(MigrationSource):
             return
 
         paginator = GitLabApiPaginator(gl_api=self.gitlab_api, page_size=self.gitlab_config.API_MAX_PAGE_SIZE, items_type="Users")
-        return paginator.iterate(fetch_page_from_api=
+        yield from paginator.iterate(fetch_page_from_api=
             lambda gl_api, page, limit: gl_api.users.list(
                 page=page,
                 per_page=limit,
