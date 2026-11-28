@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from fg_migration.adapters.gitlab_types import IterativeFetchError
+from fg_migration.adapters.forgejo_types import ForgejoRepositoryRole
 from fg_migration.adapters.source_gitlab import GitLabMigrationSource
 from fg_migration.core.canonical_types import (
     CanonicalRepo,
@@ -274,6 +275,56 @@ class GitLabMembershipTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0].access_level, "40")
         self.assertIsNone(result[0].hierarchy)
+
+    def test_repository_role_returns_known_role_and_caches_custom_level(self):
+        source = object.__new__(GitLabMigrationSource)
+        known_role = ForgejoRepositoryRole(id="write")
+        source.source_system = "GitLab"
+        source.access_level_role_map = {30: known_role}
+
+        self.assertIs(source.get_repository_role("30"), known_role)
+
+        custom_role = source.get_repository_role("35")
+
+        self.assertEqual(custom_role, ForgejoRepositoryRole(
+            id="GitLab_Role_35",
+            is_custom=True,
+        ))
+        self.assertIs(source.get_repository_role("35"), custom_role)
+        self.assertIs(source.access_level_role_map[35], custom_role)
+
+    def test_nearest_repository_role_obeys_upgrade_and_downgrade_options(self):
+        source = object.__new__(GitLabMigrationSource)
+        lower_role = ForgejoRepositoryRole(id="read")
+        middle_role = ForgejoRepositoryRole(id="write")
+        source.access_level_role_map = {
+            20: lower_role,
+            30: middle_role,
+        }
+
+        self.assertIs(
+            source.get_nearest_repository_role(
+                "24",
+                allow_downgrade=True,
+                allow_upgrade=False,
+            ),
+            lower_role,
+        )
+        self.assertIs(
+            source.get_nearest_repository_role(
+                "24",
+                allow_downgrade=False,
+                allow_upgrade=True,
+            ),
+            middle_role,
+        )
+        self.assertIsNone(
+            source.get_nearest_repository_role(
+                "10",
+                allow_downgrade=True,
+                allow_upgrade=False,
+            )
+        )
 
 
 if __name__ == "__main__":
