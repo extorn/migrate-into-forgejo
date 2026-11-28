@@ -341,6 +341,32 @@ class PurgeAndCliTests(unittest.TestCase):
             purge=True,
         )
 
+    def test_purger_skips_repositories_not_owned_by_current_user(self):
+        user = SimpleNamespace(id=1, login="alice")
+        owned_repo = SimpleNamespace(
+            name="owned",
+            owner=SimpleNamespace(id=1),
+        )
+        other_repo = SimpleNamespace(
+            name="other",
+            owner=SimpleNamespace(id=2),
+        )
+        api = SimpleNamespace(
+            user=SimpleNamespace(
+                current_list_repos=Mock(side_effect=[[other_repo, owned_repo], []]),
+                get_current=Mock(return_value=user),
+            ),
+            repository=SimpleNamespace(repo_delete=Mock()),
+        )
+        purger = ForgejoPurger(api, SimpleNamespace())
+
+        purger.del_current_user_repos()
+
+        api.repository.repo_delete.assert_called_once_with(
+            org_name="alice",
+            repo_name="owned",
+        )
+
     def test_migrate_cli_without_config_returns_one(self):
         with patch("migrate.os.path.exists", return_value=False):
             self.assertEqual(migrate.main(), 1)

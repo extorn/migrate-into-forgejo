@@ -142,6 +142,7 @@ class ForgejoPurger:
                 if repo.owner.id != user.id:
                     fg_print.debug(f"Skipping repository {repo.name} not owned"
                                    f" by user {user.login}")
+                    continue
                 try:
                     self.forgejo_api.repository.repo_delete(org_name=user.login,
                                                             repo_name=repo.name)
