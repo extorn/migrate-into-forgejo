@@ -560,6 +560,37 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
         self.assertEqual(len(repositories), 1)
         self.assertEqual(repositories[0].name, "Repository")
 
+    def test_repository_extraction_preserves_projects_before_page_failure(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.source_system = "GitLab"
+        source.gitlab_config = SimpleNamespace(
+            GITLAB_SYNC_CONNECTION_TYPE="https",
+            GITLAB_ADMIN_PASS=None,
+            GITLAB_ADMIN_USER=None,
+            GITLAB_TOKEN="token",
+        )
+        project = SimpleNamespace(
+            get_id=Mock(return_value=1),
+            namespace={"kind": "group", "path": "engineering"},
+            path="repo",
+            path_with_namespace="engineering/repo",
+            name="Repository",
+            visibility="private",
+            description="",
+            ssh_url_to_repo="",
+            http_url_to_repo="https://gitlab.example/engineering/repo.git",
+        )
+
+        def projects():
+            yield project
+            raise IterativeFetchError("next project page unavailable")
+
+        source._iter_all_projects = Mock(return_value=projects())
+
+        repositories = source._list_repositories_uncached()
+
+        self.assertEqual([repo.name for repo in repositories], ["Repository"])
+
     def test_non_admin_user_enumeration_deduplicates_visible_members(self):
         source = object.__new__(GitLabMigrationSource)
         project = SimpleNamespace(path_with_namespace="group/project")
