@@ -1,0 +1,330 @@
+import configparser
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import requests
+import gitlab
+
+from fg_migration.adapters.source_github import GitHubApi, GitHubError, GitHubMigrationSource
+from fg_migration.adapters.source_gitlab import GitLabMigrationSource
+from fg_migration.core.config_types import GitHubConfig
+from fg_migration.core.canonical_types import CanonicalRepo
+
+
+class GitHubApiTests(unittest.TestCase):
+    def test_enterprise_api_url(self):
+        config = configparser.RawConfigParser()
+        config.add_section("github")
+        config.set("github", "github_url", "https://github.example.com")
+        config.set("github", "github_token", "token")
+
+        github = GitHubConfig.from_config(config)
+
+        self.assertEqual(github.GITHUB_API_URL,
+                         "https://github.example.com/api/v3")
+
+    def test_github_com_api_url(self):
+        config = configparser.RawConfigParser()
+        config.add_section("github")
+        config.set("github", "github_url", "https://github.com")
+        config.set("github", "github_token", "token")
+
+        github = GitHubConfig.from_config(config)
+
+        self.assertEqual(github.GITHUB_API_URL,
+                         "https://api.github.com")
+
+    def test_paginate_follows_page_size(self):
+        api = object.__new__(GitHubApi)
+        api.config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        api.get = Mock(side_effect=[
+            [{"id": 1}, {"id": 2}],
+            [{"id": 3}],
+        ])
+
+        items = list(api.paginate("/repositories"))
+
+        self.assertEqual(items, [{"id": 1}, {"id": 2}, {"id": 3}])
+        self.assertEqual(api.get.call_count, 2)
+
+    def test_rate_limit_wait_seconds_uses_retry_after(self):
+        response = SimpleNamespace(
+            headers={"Retry-After": "12"},
+        )
+
+        self.assertEqual(GitHubApi._wait_seconds(response), 12)
+
+    def test_download_upload_rejects_private_signin_html(self):
+        api = SimpleNamespace(
+            session=SimpleNamespace(
+                get=Mock(return_value=SimpleNamespace(
+                    ok=True,
+                    headers={"Content-Type": "text/html"},
+                    content=b"<html>",
+                ))
+            )
+        )
+        source = object.__new__(GitHubMigrationSource)
+        source.api = api
+        source.config = SimpleNamespace(
+            GITHUB_URL="https://github.com",
+            REQUEST_TIMEOUT=60,
+        )
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=True,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitHub",
+            source_id="1",
+        )
+
+        result = source.download_upload(
+            repo,
+            "https://github.com/user-attachments/assets/123",
+            "file.bin",
+        )
+
+        self.assertIsNone(result)
+
+
+class GitHubSourceBehaviorTests(unittest.TestCase):
+    def make_source(self, api):
+        return GitHubMigrationSource(
+            api=api,
+            config=SimpleNamespace(
+                GITHUB_TOKEN="token",
+                GITHUB_URL="https://github.com",
+                API_MAX_PAGE_SIZE=100,
+            ),
+        )
+
+    def test_repository_accessors_skip_bots_and_resolve_permissions(self):
+        api = SimpleNamespace(
+            paginate=Mock(return_value=[
+                {
+                    "type": "User",
+                    "login": "alice",
+                    "role_name": None,
+                    "permissions": {"push": True},
+                },
+                {
+                    "type": "Bot",
+                    "login": "dependabot",
+                    "role_name": "read",
+                },
+            ])
+        )
+        source = self.make_source(api)
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=True,
+            auth_password=None,
+            auth_username=None,
+            auth_token="token",
+            source_system="GitHub",
+            source_id="1",
+        )
+
+        result = source.list_repository_accessors(repo)
+
+        self.assertEqual(len(result.members), 1)
+        self.assertEqual(result.members[0].username, "alice")
+        self.assertEqual(result.members[0].access_level, "write")
+
+    def test_organizations_capture_owner_and_base_permission(self):
+        api = SimpleNamespace(
+            paginate=Mock(side_effect=lambda path, params=None: {
+                "/user/orgs": iter([{"login": "group", "id": 1}]),
+                "/orgs/group/members": iter([
+                    {"type": "User", "login": "alice"},
+                    {"type": "Bot", "login": "bot"},
+                ]),
+            }.get(path, iter([]))),
+            get=Mock(return_value={
+                "name": "Group",
+                "description": "Team",
+                "default_repository_permission": "read",
+            }),
+        )
+        source = self.make_source(api)
+
+        organizations = source.list_organizations()
+
+        self.assertEqual(len(organizations.members), 1)
+        org = organizations.members[0]
+        self.assertEqual(org.username, "group")
+        memberships = org.memberships
+        self.assertEqual([member.username for member in memberships],
+                         ["alice"])
+
+    def test_list_system_users_handles_private_email_fallback(self):
+        source = object.__new__(GitHubMigrationSource)
+        source.source_system = "GitHub"
+        source.config = SimpleNamespace(
+            GITHUB_TOKEN="token",
+            GITHUB_URL="https://github.com",
+        )
+
+        api = SimpleNamespace(
+            get=Mock(side_effect=[
+                {"id": 1, "login": "alice"},
+                {"id": 2, "name": "Alice", "email": None,
+                 "avatar_url": "https://github.com/alice.png"},
+                [],
+            ]),
+            paginate=Mock(side_effect=lambda path, params=None: {
+                "/user/repos": iter([]),
+                "/user/orgs": iter([]),
+                "/users/alice/keys": iter([]),
+                "/users/alice/gpg_keys": iter([]),
+            }.get(path, iter([]))),
+        )
+        source.api = api
+        source.cache = None
+
+        users = source.list_system_users()
+
+        self.assertEqual(len(users), 1)
+        self.assertEqual(users[0].email,
+                         "alice@noemail-github.local")
+
+    def test_github_avatar_download_rejects_signin_page(self):
+        source = object.__new__(GitHubMigrationSource)
+        source.config = SimpleNamespace(
+            REQUEST_TIMEOUT=60,
+        )
+        source.api = SimpleNamespace(
+            session=SimpleNamespace(
+                get=Mock(return_value=SimpleNamespace(
+                    ok=True,
+                    headers={"Content-Type": "text/html"},
+                    content=b"<html>",
+                ))
+            )
+        )
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=True,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitHub",
+            source_id="1",
+        )
+
+        result = source.download_upload(
+            repo,
+            "https://github.com/user-attachments/assets/abc",
+            "image.png",
+        )
+
+        self.assertIsNone(result)
+
+
+class GitLabSourceBehaviorTests(unittest.TestCase):
+    def test_upload_api_download_returns_content(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_api = SimpleNamespace(
+            http_get=Mock(return_value=SimpleNamespace(content=b"file")),
+        )
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=True,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="123",
+        )
+
+        result = source.download_upload(repo, "secret", "file.bin")
+
+        self.assertEqual(result, b"file")
+
+    def test_upload_web_fallback_returns_content(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_config = SimpleNamespace(
+            GITLAB_URL="https://gitlab.example.com"
+        )
+        source.gitlab_api = SimpleNamespace(
+            http_get=Mock(side_effect=gitlab.GitlabError("API unavailable")),
+            projects=SimpleNamespace(
+                get=Mock(return_value=SimpleNamespace(
+                    path_with_namespace="group/repo"
+                ))
+            ),
+            session=SimpleNamespace(
+                get=Mock(return_value=SimpleNamespace(
+                    ok=True,
+                    content=b"fallback",
+                ))
+            ),
+        )
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=True,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="123",
+        )
+
+        with patch(
+            "fg_migration.adapters.source_gitlab.fg_print.debug"
+        ):
+            result = source.download_upload(repo, "secret", "file.bin")
+
+        self.assertEqual(result, b"fallback")
+
+    def test_bot_username_is_filtered(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_migration_config = SimpleNamespace(
+            IGNORED_GITLAB_SYSTEM_USERS=frozenset(),
+        )
+
+        self.assertTrue(
+            source._is_ignore_gitlab_user(
+                "project_01_bot_0123456789abcdef0123456789abcdef"
+            )
+        )
+
+    def test_avatar_url_requests_fixed_size_and_missing_404(self):
+        url = GitLabMigrationSource._avatar_download_url(
+            "https://gitlab.example.com/avatar.png?width=32"
+        )
+
+        self.assertIn("s=512", url)
+        self.assertIn("d=404", url)
+
+
+if __name__ == "__main__":
+    unittest.main()
