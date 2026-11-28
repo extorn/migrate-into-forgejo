@@ -2,6 +2,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import requests
+
 from fg_migration.adapters.destination_forgejo import ForgejoDestination
 from fg_migration.adapters.forgejo_types import (
     ForgejoPermission,
@@ -30,6 +32,130 @@ class ForgejoDestinationOperationTests(unittest.TestCase):
         destination = object.__new__(ForgejoDestination)
         destination.fg_api = SimpleNamespace()
         return destination
+
+    def test_create_organization_team_sends_permission_definition(self):
+        destination = self.make_destination()
+        created_team = SimpleNamespace(id=5, name="developers")
+        destination.fg_api.organization = SimpleNamespace(
+            org_create_team=Mock(return_value=created_team)
+        )
+        definition = ForgejoTeamDefinition(
+            name="developers",
+            description="Project developers",
+            permissions=ForgejoRolePermissionDefinition(
+                role=ForgejoRepositoryRole("DEVELOPER"),
+                can_create_org_repo=True,
+                includes_all_repositories=False,
+                permission=ForgejoPermission.WRITE,
+                units_map={
+                    "repo.code": "write",
+                    "repo.issues": "read",
+                },
+            ),
+            allow_empty=False,
+        )
+
+        result = destination.forgejo_add_organization_team(
+            "engineering",
+            definition,
+        )
+
+        self.assertIs(result, created_team)
+        destination.fg_api.organization.org_create_team.assert_called_once_with(
+            org="engineering",
+            name="developers",
+            can_create_org_repo=True,
+            description="Project developers",
+            includes_all_repositories=False,
+            permission=ForgejoPermission.WRITE,
+            units=["repo.code", "repo.issues"],
+            units_map={
+                "repo.code": "write",
+                "repo.issues": "read",
+            },
+        )
+
+    def test_create_organization_team_rejects_owner_permission(self):
+        destination = self.make_destination()
+        destination.fg_api.organization = SimpleNamespace(
+            org_create_team=Mock()
+        )
+        definition = ForgejoTeamDefinition(
+            name="owners",
+            description="",
+            permissions=ForgejoRolePermissionDefinition(
+                role=ForgejoRepositoryRole("OWNER"),
+                permission=ForgejoPermission.OWNER,
+            ),
+            allow_empty=False,
+        )
+
+        result = destination.forgejo_add_organization_team(
+            "engineering",
+            definition,
+        )
+
+        self.assertIsNone(result)
+        destination.fg_api.organization.org_create_team.assert_not_called()
+
+    def test_create_organization_team_reports_api_failure(self):
+        destination = self.make_destination()
+        destination.fg_api.organization = SimpleNamespace(
+            org_create_team=Mock(
+                side_effect=requests.RequestException("request failed")
+            )
+        )
+        definition = ForgejoTeamDefinition(
+            name="developers",
+            description="",
+            permissions=ForgejoRolePermissionDefinition(
+                role=ForgejoRepositoryRole("DEVELOPER"),
+                permission=ForgejoPermission.WRITE,
+            ),
+            allow_empty=False,
+        )
+
+        result = destination.forgejo_add_organization_team(
+            "engineering",
+            definition,
+        )
+
+        self.assertIsNone(result)
+
+    def test_add_team_to_repository_sends_owner_repo_and_team(self):
+        destination = self.make_destination()
+        destination.fg_api.repository = SimpleNamespace(
+            repo_add_team=Mock()
+        )
+
+        result = destination.forgejo_add_team_to_repository(
+            owner_username="engineering",
+            repo_name="project",
+            team_name="developers",
+        )
+
+        self.assertTrue(result)
+        destination.fg_api.repository.repo_add_team.assert_called_once_with(
+            owner="engineering",
+            repo="project",
+            team="developers",
+        )
+
+    def test_add_team_to_repository_reports_api_failure(self):
+        destination = self.make_destination()
+        destination.fg_api.repository = SimpleNamespace(
+            repo_add_team=Mock(
+                side_effect=requests.RequestException("request failed")
+            )
+        )
+
+        result = destination.forgejo_add_team_to_repository(
+            owner_username="engineering",
+            repo_name="project",
+            team_name="developers",
+        )
+
+        self.assertFalse(result)
 
     def test_set_user_avatar_uses_sudo_and_base64(self):
         destination = self.make_destination()
