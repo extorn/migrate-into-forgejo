@@ -368,6 +368,29 @@ class ForgejoDestinationOperationTests(unittest.TestCase):
 
         self.assertFalse(result)
 
+    def test_iter_forgejo_organizations_fetches_all_pages(self):
+        destination = self.make_destination()
+        destination.forgejo_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        first_page = [SimpleNamespace(username="one"), SimpleNamespace(username="two")]
+        second_page = [SimpleNamespace(username="three")]
+        destination.fg_api.organization = SimpleNamespace(
+            org_get_all=Mock(side_effect=[first_page, second_page])
+        )
+
+        organizations = list(destination.iter_forgejo_organizations())
+
+        self.assertEqual(
+            [organization.username for organization in organizations],
+            ["one", "two", "three"],
+        )
+        self.assertEqual(
+            [
+                call.kwargs
+                for call in destination.fg_api.organization.org_get_all.call_args_list
+            ],
+            [{"page": 1, "limit": 2}, {"page": 2, "limit": 2}],
+        )
+
     def test_add_public_key_calls_admin_api(self):
         destination = self.make_destination()
         destination.fg_api.admin = SimpleNamespace(
