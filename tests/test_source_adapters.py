@@ -832,6 +832,32 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
             [("alice", "40")],
         )
 
+    def test_organization_listing_skips_group_when_member_fetch_fails(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.source_system = "GitLab"
+        source.gitlab_migration_config = SimpleNamespace(
+            IGNORE_GITLAB_SYSTEM_USERS=False
+        )
+        source._iter_all_groups = Mock(return_value=[
+            SimpleNamespace(
+                id=1,
+                name="Engineering",
+                path="engineering",
+                full_name="Engineering",
+                description="",
+            )
+        ])
+        source._item_get = Mock(return_value=None)
+        source._item_put = Mock()
+        source._iter_all_members_of_group = Mock(
+            side_effect=IterativeFetchError("group members unavailable")
+        )
+
+        organizations = source._list_organizations_uncached()
+
+        self.assertEqual(organizations.members, [])
+        source._item_put.assert_not_called()
+
     def test_public_email_is_used_before_placeholder(self):
         source = object.__new__(GitLabMigrationSource)
         source.gitlab_api = SimpleNamespace(

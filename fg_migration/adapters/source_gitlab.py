@@ -880,6 +880,8 @@ class GitLabMigrationSource(MigrationSource):
                     canonical_org = self._build_organization_from_group(group=group)
                     if canonical_org is not None:
                         self._item_put(cache_key, canonical_org)
+                if canonical_org is None:
+                    continue
                 organizations.members.append(canonical_org)
 
                 if canonical_org.username is None:
