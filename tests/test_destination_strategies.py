@@ -157,6 +157,78 @@ class ForgejoDestinationOperationTests(unittest.TestCase):
 
         self.assertFalse(result)
 
+    def test_add_user_to_organization_team_uses_team_id_and_username(self):
+        destination = self.make_destination()
+        destination.fg_api.organization = SimpleNamespace(
+            org_add_team_member=Mock()
+        )
+        team = SimpleNamespace(id=12, name="developers")
+
+        result = destination.forgejo_add_user_to_organization_team(
+            "alice",
+            "engineering",
+            team,
+        )
+
+        self.assertTrue(result)
+        destination.fg_api.organization.org_add_team_member.assert_called_once_with(
+            12,
+            "alice",
+        )
+
+    def test_add_user_to_organization_team_reports_api_failure(self):
+        destination = self.make_destination()
+        destination.fg_api.organization = SimpleNamespace(
+            org_add_team_member=Mock(
+                side_effect=requests.RequestException("request failed")
+            )
+        )
+        team = SimpleNamespace(id=12, name="developers")
+
+        result = destination.forgejo_add_user_to_organization_team(
+            "alice",
+            "engineering",
+            team,
+        )
+
+        self.assertFalse(result)
+
+    def test_remove_user_from_organization_team_uses_team_id_and_username(self):
+        destination = self.make_destination()
+        destination.fg_api.organization = SimpleNamespace(
+            org_remove_team_member=Mock()
+        )
+        team = SimpleNamespace(id=12, name="developers")
+
+        result = destination.forgejo_remove_user_from_organization_team(
+            "alice",
+            "engineering",
+            team,
+        )
+
+        self.assertTrue(result)
+        destination.fg_api.organization.org_remove_team_member.assert_called_once_with(
+            12,
+            "alice",
+        )
+
+    def test_remove_user_from_organization_team_reports_api_failure(self):
+        destination = self.make_destination()
+        destination.fg_api.organization = SimpleNamespace(
+            org_remove_team_member=Mock(
+                side_effect=requests.RequestException("request failed")
+            )
+        )
+        team = SimpleNamespace(id=12, name="developers")
+
+        result = destination.forgejo_remove_user_from_organization_team(
+            "alice",
+            "engineering",
+            team,
+        )
+
+        self.assertFalse(result)
+
     def test_set_user_avatar_uses_sudo_and_base64(self):
         destination = self.make_destination()
         destination.fg_api.user = SimpleNamespace(
