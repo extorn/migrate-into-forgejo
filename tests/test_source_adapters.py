@@ -425,6 +425,141 @@ class GitHubSourceBehaviorTests(unittest.TestCase):
 
 
 class GitLabSourceBehaviorTests(unittest.TestCase):
+    def test_repository_extraction_maps_owner_metadata_and_clone_transport(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.source_system = "GitLab"
+        source.gitlab_config = SimpleNamespace(
+            GITLAB_SYNC_CONNECTION_TYPE="ssh",
+            GITLAB_ADMIN_PASS="admin-password",
+            GITLAB_ADMIN_USER="admin",
+            GITLAB_TOKEN="access-token",
+        )
+        group_project = SimpleNamespace(
+            get_id=Mock(return_value=10),
+            namespace={"kind": "group", "path": "engineering/platform"},
+            path="build-tools",
+            path_with_namespace="engineering/platform/build-tools",
+            name="Build Tools",
+            visibility="private",
+            description="Build tooling",
+            ssh_url_to_repo="git@gitlab.example:engineering/platform/build-tools.git",
+            http_url_to_repo=(
+                "https://gitlab.example/engineering/platform/build-tools.git"
+            ),
+            archived=True,
+        )
+        user_project = SimpleNamespace(
+            get_id=Mock(return_value=11),
+            namespace={"kind": "user", "path": "alice"},
+            path="demo",
+            path_with_namespace="alice/demo",
+            name="Demo",
+            visibility="public",
+            description="Personal project",
+            ssh_url_to_repo="git@gitlab.example:alice/demo.git",
+            http_url_to_repo="https://gitlab.example/alice/demo.git",
+        )
+        source._iter_all_projects = Mock(
+            return_value=[group_project, user_project]
+        )
+
+        ssh_repositories = source._list_repositories_uncached()
+
+        self.assertEqual(len(ssh_repositories), 2)
+        group_repo, user_repo = ssh_repositories
+        self.assertFalse(group_repo.is_individual)
+        self.assertEqual(group_repo.owner_name, "engineering/platform")
+        self.assertEqual(group_repo.username, "build-tools")
+        self.assertEqual(group_repo.name, "Build Tools")
+        self.assertEqual(group_repo.clone_url, group_project.ssh_url_to_repo)
+        self.assertTrue(group_repo.is_private)
+        self.assertTrue(group_repo.is_archived)
+        self.assertEqual(group_repo.auth_username, "admin")
+        self.assertEqual(group_repo.auth_password, "admin-password")
+        self.assertEqual(group_repo.auth_token, "access-token")
+        self.assertTrue(user_repo.is_individual)
+        self.assertEqual(user_repo.owner_name, "alice")
+        self.assertEqual(user_repo.clone_url, user_project.ssh_url_to_repo)
+        self.assertFalse(user_repo.is_private)
+        self.assertFalse(user_repo.is_archived)
+
+        source.gitlab_config.GITLAB_SYNC_CONNECTION_TYPE = "https"
+        http_repositories = source._list_repositories_uncached()
+        self.assertEqual(
+            [repo.clone_url for repo in http_repositories],
+            [
+                group_project.http_url_to_repo,
+                user_project.http_url_to_repo,
+            ],
+        )
+
+    def test_repository_extraction_skips_invalid_and_duplicate_projects(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.source_system = "GitLab"
+        source.gitlab_config = SimpleNamespace(
+            GITLAB_SYNC_CONNECTION_TYPE="https",
+            GITLAB_ADMIN_PASS=None,
+            GITLAB_ADMIN_USER=None,
+            GITLAB_TOKEN="token",
+        )
+        valid_project = SimpleNamespace(
+            get_id=Mock(return_value=1),
+            namespace={"kind": "group", "path": "group"},
+            path="repo",
+            path_with_namespace="group/repo",
+            name="Repository",
+            visibility="private",
+            description="",
+            ssh_url_to_repo="",
+            http_url_to_repo="https://gitlab.example/group/repo.git",
+        )
+        duplicate_project = SimpleNamespace(
+            get_id=Mock(return_value=1),
+            namespace={"kind": "group", "path": "group"},
+            path="duplicate",
+            path_with_namespace="group/duplicate",
+            name="Duplicate",
+            visibility="private",
+            description="",
+            ssh_url_to_repo="",
+            http_url_to_repo="https://gitlab.example/group/duplicate.git",
+        )
+        malformed_project = SimpleNamespace(
+            get_id=Mock(return_value=2),
+            namespace={"kind": "group", "path": "group"},
+            path="orphan",
+            path_with_namespace="orphan",
+            name="Malformed",
+            visibility="private",
+            description="",
+            ssh_url_to_repo="",
+            http_url_to_repo="https://gitlab.example/orphan.git",
+        )
+        unsupported_project = SimpleNamespace(
+            get_id=Mock(return_value=3),
+            namespace={"kind": "instance", "path": "instance"},
+            path="repo",
+            path_with_namespace="instance/repo",
+            name="Unsupported",
+            visibility="private",
+            description="",
+            ssh_url_to_repo="",
+            http_url_to_repo="https://gitlab.example/instance/repo.git",
+        )
+        source._iter_all_projects = Mock(
+            return_value=[
+                valid_project,
+                duplicate_project,
+                malformed_project,
+                unsupported_project,
+            ]
+        )
+
+        repositories = source._list_repositories_uncached()
+
+        self.assertEqual(len(repositories), 1)
+        self.assertEqual(repositories[0].name, "Repository")
+
     def test_non_admin_user_enumeration_deduplicates_visible_members(self):
         source = object.__new__(GitLabMigrationSource)
         project = SimpleNamespace(path_with_namespace="group/project")
