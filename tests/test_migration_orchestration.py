@@ -7,6 +7,7 @@ from fg_migration.adapters.forgejo_types import (
     ForgejoRepositoryRole,
     ForgejoRolePermissionDefinition,
     ForgejoTeamDefinition,
+    IterativeFetchError,
 )
 from fg_migration.core.canonical_types import (
     CanonicalOrganization,
@@ -15,6 +16,7 @@ from fg_migration.core.canonical_types import (
     CanonicalRepo,
     CanonicalRepoMembership,
     CanonicalRepoMemberships,
+    CanonicalRepoOwner,
     CanonicalSystemUser,
 )
 from fg_migration.services.migrator import Migrator
@@ -692,6 +694,187 @@ class StrictAndDirectStrategyTests(unittest.TestCase):
                 description="",
             ),
         )
+
+    def make_direct_strategy(self, memberships, collaborators=None):
+        repository_roles = {
+            "30": ForgejoRepositoryRole("DEVELOPER"),
+            "50": ForgejoRepositoryRole("OWNER"),
+        }
+        team = SimpleNamespace(id=4, name="owners")
+        repo = memberships.members[0].repository
+        destination = SimpleNamespace(
+            role_definitions={
+                ForgejoRepositoryRole("DEVELOPER"): ForgejoRolePermissionDefinition(
+                    role=ForgejoRepositoryRole("DEVELOPER"),
+                    permission=ForgejoPermission.WRITE,
+                ),
+                ForgejoRepositoryRole("OWNER"): ForgejoRolePermissionDefinition(
+                    role=ForgejoRepositoryRole("OWNER"),
+                    permission=ForgejoPermission.OWNER,
+                ),
+            },
+            get_active_user=Mock(return_value=SimpleNamespace(login="migrator")),
+            resolve_forgejo_repo_owner=Mock(
+                return_value=CanonicalRepoOwner(id=3, username="group")
+            ),
+            iter_forgejo_collaborators=Mock(
+                return_value=collaborators if collaborators is not None else []
+            ),
+            forgejo_add_user_to_organization_team=Mock(return_value=True),
+            forgejo_remove_user_from_organization_team=Mock(),
+            import_individual_user_collaborator=Mock(),
+        )
+        strategy = DirectCollaboratorOnlyStrategy(
+            destination,
+            SimpleNamespace(
+                IS_FUZZY_USERS_ALLOWED=False,
+                ALLOW_FUZZY_AUTH_DOWNGRADE=False,
+                ALLOW_FUZZY_AUTH_UPGRADE=False,
+            ),
+        )
+        strategy.find_owner_team_for_repo = Mock(return_value=team)
+        source = SimpleNamespace(
+            list_repository_accessors=Mock(return_value=memberships),
+            get_source_system_name=lambda: "GitLab",
+            get_repository_role=Mock(
+                side_effect=lambda source_access_level: repository_roles[
+                    source_access_level
+                ]
+            ),
+        )
+        return strategy, source, destination, repo, team
+
+    def test_direct_collaborators_are_imported_with_mapped_permission(self):
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+        memberships = CanonicalRepoMemberships(
+            source_system="GitLab",
+            members=[
+                CanonicalRepoMembership(
+                    username="alice",
+                    repository=repo,
+                    hierarchy=None,
+                    access_level="30",
+                ),
+                CanonicalRepoMembership(
+                    username="bob",
+                    repository=repo,
+                    hierarchy=None,
+                    access_level="30",
+                ),
+            ],
+        )
+        strategy, source, destination, source_repo, _team = self.make_direct_strategy(
+            memberships,
+            collaborators=[SimpleNamespace(id=7)],
+        )
+
+        strategy.import_repository_accessors(source, source_repo)
+
+        calls = destination.import_individual_user_collaborator.call_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].kwargs["existing_collaborator_ids"], {7})
+        self.assertIs(calls[0].kwargs["accessor"], memberships.members[0])
+        self.assertEqual(
+            calls[0].kwargs["forgejo_permissions"],
+            ForgejoPermission.WRITE,
+        )
+        self.assertIs(calls[1].kwargs["accessor"], memberships.members[1])
+        destination.forgejo_add_user_to_organization_team.assert_not_called()
+
+    def test_direct_owner_access_uses_owner_team_and_removes_migration_user(self):
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+        memberships = CanonicalRepoMemberships(
+            source_system="GitLab",
+            members=[
+                CanonicalRepoMembership(
+                    username="alice",
+                    repository=repo,
+                    hierarchy=None,
+                    access_level="50",
+                )
+            ],
+        )
+        strategy, source, destination, source_repo, team = self.make_direct_strategy(
+            memberships
+        )
+
+        strategy.import_repository_accessors(source, source_repo)
+
+        destination.forgejo_add_user_to_organization_team.assert_called_once_with(
+            "alice",
+            organization_name="group",
+            team=team,
+        )
+        destination.forgejo_remove_user_from_organization_team.assert_called_once_with(
+            username="migrator",
+            organization_name="group",
+            team=team,
+        )
+        destination.import_individual_user_collaborator.assert_not_called()
+
+    def test_direct_collaborator_import_stops_if_existing_collaborators_fail_to_load(self):
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+        memberships = CanonicalRepoMemberships(
+            source_system="GitLab",
+            members=[
+                CanonicalRepoMembership(
+                    username="alice",
+                    repository=repo,
+                    hierarchy=None,
+                    access_level="30",
+                )
+            ],
+        )
+        strategy, source, destination, source_repo, _team = self.make_direct_strategy(
+            memberships
+        )
+        destination.iter_forgejo_collaborators.side_effect = IterativeFetchError(
+            "collaborator listing failed"
+        )
+
+        strategy.import_repository_accessors(source, source_repo)
+
+        destination.import_individual_user_collaborator.assert_not_called()
+        destination.forgejo_add_user_to_organization_team.assert_not_called()
 
     def test_strict_strategy_reports_unmapped_users(self):
         strategy = object.__new__(StrictAccessLevelMappingStrategy)
