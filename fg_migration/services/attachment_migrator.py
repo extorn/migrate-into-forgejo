@@ -86,6 +86,14 @@ class AttachmentMigrator:
         except (ApiError, RequestException):
             return False
 
+        try:
+            items = list(self._iter_items(owner.username, repo_name))
+        except IterativeFetchError:
+            return False
+
+        if not items:
+            return True
+
         was_archived = bool(getattr(forgejo_repo, "archived", False))
         if was_archived:
             try:
@@ -98,7 +106,6 @@ class AttachmentMigrator:
                 return False
 
         try:
-            items = list(self._iter_items(owner.username, repo_name))
             all_ok = True
             for item in items:
                 all_ok = self._migrate_item(
@@ -210,9 +217,20 @@ class AttachmentMigrator:
                 replacements[(secret, filename)] = existing
                 continue
 
-            data = self.migration_source.download_upload(
-                repo, secret, original_name
+            cache_key = (
+                f"attachments/{repo.source_id}/"
+                f"{hashlib.sha256(secret.encode()).hexdigest()}/"
+                f"{original_name}"
             )
+            data = None
+            if self.done_cache is not None:
+                data = self.done_cache.get(cache_key)
+            if data is None:
+                data = self.migration_source.download_upload(
+                    repo, secret, original_name
+                )
+                if data is not None and self.done_cache is not None:
+                    self.done_cache.put(cache_key, data)
             if data is not None and "." not in original_name:
                 extension = self._extension(data)
                 if extension:

@@ -28,6 +28,7 @@ from fg_migration.adapters.source_gitlab import GitLabMigrationSource
 class AttachmentBehaviorTests(unittest.TestCase):
     def make_migrator(self):
         migrator = object.__new__(AttachmentMigrator)
+        migrator.done_cache = None
         migrator.link_pattern = GitLabMigrationSource.upload_link_pattern(
             object.__new__(GitLabMigrationSource)
         )
@@ -45,6 +46,81 @@ class AttachmentBehaviorTests(unittest.TestCase):
             )
         )
         return migrator
+
+    def test_cached_download_is_reused_without_source_request(self):
+        migrator = self.make_migrator()
+        migrator.done_cache = SimpleNamespace(
+            get=Mock(return_value=b"cached-file"),
+            put=Mock(),
+        )
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+        item = AttachmentItem(
+            kind="issue",
+            forgejo_id=12,
+            label="issue #12",
+            body="/uploads/0123456789abcdef0123456789abcdef/file.bin",
+            updated_at=None,
+            existing_assets={},
+        )
+
+        result = migrator._migrate_item(
+            repo,
+            "group",
+            "repo",
+            item,
+        )
+
+        self.assertTrue(result)
+        migrator.migration_source.download_upload.assert_not_called()
+        migrator.done_cache.put.assert_not_called()
+
+    def test_archived_repo_is_not_changed_when_no_links_exist(self):
+        migrator = object.__new__(AttachmentMigrator)
+        owner = SimpleNamespace(username="group")
+        migrator.migration_dest = SimpleNamespace(
+            resolve_forgejo_repo_owner=Mock(return_value=owner)
+        )
+        migrator.fg_api = SimpleNamespace(
+            repository=SimpleNamespace(
+                repo_get=Mock(
+                    return_value=SimpleNamespace(archived=True)
+                ),
+                repo_edit=Mock(),
+            )
+        )
+        migrator._iter_items = Mock(return_value=iter([]))
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+
+        result = migrator._migrate_repo(repo)
+
+        self.assertTrue(result)
+        migrator.fg_api.repository.repo_edit.assert_not_called()
 
     def test_issue_attachment_is_uploaded_and_link_is_rewritten(self):
         migrator = self.make_migrator()

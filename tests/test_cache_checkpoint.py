@@ -7,6 +7,15 @@ from fg_migration.core.canonical_types import CanonicalRepo
 
 
 class CacheCheckpointTests(unittest.TestCase):
+    def test_typed_cache_round_trips_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = JsonCache(directory, "test")
+
+            cache.put("attachment", b"\x89PNG\r\n")
+            restored = cache.get("attachment")
+
+            self.assertEqual(restored, b"\x89PNG\r\n")
+
     def test_typed_cache_restores_credentials_from_config(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = JsonCache(

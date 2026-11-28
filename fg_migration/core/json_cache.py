@@ -1,5 +1,6 @@
 """Small JSON cache for source listings and migration checkpoints."""
 import dataclasses
+import base64
 import hashlib
 import json
 import os
@@ -86,6 +87,10 @@ class JsonCache:
 
 
     def _encode(self, value):
+        if isinstance(value, bytes):
+            return {
+                "__bytes__": base64.b64encode(value).decode("ascii")
+            }
         if dataclasses.is_dataclass(value) and not isinstance(value, type):
             encoded = {"__type__": type(value).__qualname__}
             for field in dataclasses.fields(value):
@@ -120,6 +125,8 @@ class JsonCache:
             return [self._decode(item) for item in value]
         if not isinstance(value, dict):
             return value
+        if "__bytes__" in value:
+            return base64.b64decode(value["__bytes__"])
         if "__enum__" in value:
             enum_type = self._resolve_type(value["__enum__"])
             return enum_type(value["value"])

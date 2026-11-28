@@ -77,6 +77,10 @@ The migration CLI also supports:
 * `--from-start` - restart checkpointed steps from the first item
 * `--attachments` - copy uploaded files linked in issues, merge/pull requests, and comments into Forgejo
 
+Attachment downloads are cached and existing Forgejo attachments are reused when a
+rerun encounters the same file. Archived repositories are scanned first and only
+temporarily unarchived when linked files need to be migrated.
+
 ## Configuration Files
 
 ### **forgejo\_user\_roles.yaml**
