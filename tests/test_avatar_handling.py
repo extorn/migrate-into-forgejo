@@ -8,13 +8,15 @@ from fg_migration.services.migrator import Migrator
 
 
 class AvatarHandlingTests(unittest.TestCase):
-    def test_gitlab_avatar_requests_512_and_404_response(self):
+    def test_gitlab_avatar_removes_thumbnail_parameters(self):
         url = GitLabMigrationSource._avatar_download_url(
-            "https://gitlab.example.com/uploads/avatar.png"
+            "https://gitlab.example.com/uploads/avatar.png?width=32&size=64"
         )
 
-        self.assertIn("s=512", url)
-        self.assertIn("d=404", url)
+        self.assertEqual(
+            url,
+            "https://gitlab.example.com/uploads/avatar.png",
+        )
 
     def test_download_rejects_missing_avatar(self):
         migrator = object.__new__(Migrator)
