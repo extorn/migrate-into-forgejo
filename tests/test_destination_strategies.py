@@ -433,6 +433,73 @@ class ForgejoDestinationOperationTests(unittest.TestCase):
 
         self.assertFalse(result)
 
+    def test_get_forgejo_organization_uses_safe_name(self):
+        destination = self.make_destination()
+        organization = SimpleNamespace(username="engineering", full_name="Engineering")
+        destination.fg_api.organization = SimpleNamespace(
+            org_get=Mock(return_value=organization)
+        )
+        source_organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="engineering",
+            full_name="Engineering",
+            description="",
+        )
+
+        result = destination.get_forgejo_organization(source_organization)
+
+        self.assertIs(result, organization)
+        destination.fg_api.organization.org_get.assert_called_once_with(
+            org="engineering"
+        )
+
+    def test_get_forgejo_organization_returns_none_when_quietly_not_found(self):
+        destination = self.make_destination()
+        destination.fg_api.organization = SimpleNamespace(
+            org_get=Mock(side_effect=NotFoundError("not found"))
+        )
+        source_organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="engineering",
+            full_name="Engineering",
+            description="",
+        )
+
+        result = destination.get_forgejo_organization(
+            source_organization,
+            quiet=True,
+        )
+
+        self.assertIsNone(result)
+
+    def test_get_forgejo_repository_owner_returns_matching_organization(self):
+        destination = self.make_destination()
+        organization = SimpleNamespace(username="group", full_name="Group")
+        destination.fg_api.organization = SimpleNamespace(
+            org_get=Mock(return_value=organization)
+        )
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+
+        result = destination.get_forgejo_organization_owner_of_repository(repo)
+
+        self.assertIs(result, organization)
+        destination.fg_api.organization.org_get.assert_called_once_with("group")
+
     def test_iter_forgejo_organizations_fetches_all_pages(self):
         destination = self.make_destination()
         destination.forgejo_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
