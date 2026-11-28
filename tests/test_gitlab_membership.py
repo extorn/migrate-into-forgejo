@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from fg_migration.adapters.gitlab_types import IterativeFetchError
 from fg_migration.adapters.source_gitlab import GitLabMigrationSource
 from fg_migration.core.canonical_types import (
     CanonicalRepo,
@@ -152,6 +153,67 @@ class GitLabMembershipTests(unittest.TestCase):
             project=project,
             repository=repository,
         )
+
+    def test_group_traversal_stops_beyond_configured_depth(self):
+        source = object.__new__(GitLabMigrationSource)
+        repository = self.make_repository()
+        group = SimpleNamespace(get_id=lambda: 1, name="Engineering")
+        source.gitlab_config = SimpleNamespace(
+            MAX_DESCENDANT_GROUP_DEPTH=1,
+            MAX_SUB_GROUP_DEPTH=1,
+        )
+        source.gitlab_api = SimpleNamespace(
+            groups=SimpleNamespace(get=Mock(return_value=group))
+        )
+        source._iter_all_members_of_group = Mock(return_value=[])
+        source._iter_all_descendant_groups_of_group = Mock(return_value=[])
+        source._iter_all_sub_groups_of_group = Mock(return_value=[])
+
+        source._process_group(
+            repository=repository,
+            group=group,
+            hierarchy=[HierarchyNode(name="engineering")],
+        )
+
+        source._iter_all_descendant_groups_of_group.assert_called_once()
+        source._iter_all_sub_groups_of_group.assert_called_once()
+
+        source._iter_all_descendant_groups_of_group.reset_mock()
+        source._iter_all_sub_groups_of_group.reset_mock()
+        source._process_group(
+            repository=repository,
+            group=group,
+            hierarchy=[
+                HierarchyNode(name="engineering"),
+                HierarchyNode(name="platform"),
+            ],
+        )
+
+        source._iter_all_descendant_groups_of_group.assert_not_called()
+        source._iter_all_sub_groups_of_group.assert_not_called()
+
+    def test_direct_accessors_preserve_members_before_page_failure(self):
+        source = object.__new__(GitLabMigrationSource)
+        repository = self.make_repository()
+        project = SimpleNamespace(path="project")
+
+        def partial_members():
+            yield SimpleNamespace(username="alice", access_level=30)
+            raise IterativeFetchError("later member page failed")
+
+        source._iter_all_members_of_project = Mock(
+            return_value=partial_members()
+        )
+        source._is_ignore_gitlab_user = Mock(return_value=False)
+
+        members = source._list_repository_accessors_direct(
+            project=project,
+            repository=repository,
+        )
+
+        self.assertEqual(len(members), 1)
+        self.assertEqual(members[0].username, "alice")
+        self.assertEqual(members[0].access_level, 30)
 
     def test_non_admin_project_listing_requests_membership_only(self):
         source = object.__new__(GitLabMigrationSource)
