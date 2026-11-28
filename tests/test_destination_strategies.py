@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import requests
+from pyforgejo import NotFoundError
 
 from fg_migration.adapters.destination_forgejo import ForgejoDestination
 from fg_migration.adapters.forgejo_types import (
@@ -285,6 +286,87 @@ class ForgejoDestinationOperationTests(unittest.TestCase):
 
         self.assertTrue(result)
         destination.fg_api.repository.repo_edit.assert_not_called()
+
+    def test_repo_exists_uses_safe_name_and_owner(self):
+        destination = self.make_destination()
+        destination.fg_api.repository = SimpleNamespace(
+            repo_get=Mock(return_value=SimpleNamespace())
+        )
+        owner = CanonicalRepoOwner(username="group", id=1)
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+
+        result = destination.forgejo_repo_exists(owner, repo)
+
+        self.assertTrue(result)
+        destination.fg_api.repository.repo_get.assert_called_once_with(
+            owner="group",
+            repo="repo",
+        )
+
+    def test_repo_exists_returns_false_when_forgejo_reports_not_found(self):
+        destination = self.make_destination()
+        destination.fg_api.repository = SimpleNamespace(
+            repo_get=Mock(side_effect=NotFoundError("not found"))
+        )
+        owner = CanonicalRepoOwner(username="group", id=1)
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+
+        result = destination.forgejo_repo_exists(owner, repo)
+
+        self.assertFalse(result)
+
+    def test_repo_exists_returns_false_when_forgejo_request_fails(self):
+        destination = self.make_destination()
+        destination.fg_api.repository = SimpleNamespace(
+            repo_get=Mock(
+                side_effect=requests.RequestException("request failed")
+            )
+        )
+        owner = CanonicalRepoOwner(username="group", id=1)
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+
+        result = destination.forgejo_repo_exists(owner, repo)
+
+        self.assertFalse(result)
 
     def test_add_public_key_calls_admin_api(self):
         destination = self.make_destination()
