@@ -3,7 +3,7 @@ from copy import copy
 import os
 import re
 from typing import Iterator, override
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
 import gitlab  # pip install python-gitlab
 import gitlab.v4 # pylint: disable=no-name-in-module
@@ -45,6 +45,7 @@ class GitLabMigrationSource(MigrationSource):
         self.gitlab_migration_config = gitlab_migration_config
         self.cache = cache
         self.refresh_cache = refresh_cache
+        self._project_paths = {}
         self.access_level_role_map = self._load_access_levels_roles_map(
             path=self.gitlab_migration_config.ACCESS_LEVELS_TO_FORGEJO_ROLES_MAP_FILE_PATH)
 
@@ -276,22 +277,48 @@ class GitLabMigrationSource(MigrationSource):
                 f"/projects/{repo.source_id}/uploads/{secret}/{filename}",
                 raw=True,
             )
-            return response.content
+            content_type = getattr(response, "headers", {}).get(
+                "Content-Type",
+                "",
+            )
+            if (
+                getattr(response, "status_code", 200) != 404
+                and "text/html" not in content_type
+            ):
+                return response.content
         except gitlab.GitlabError as e:
             fg_print.debug(
                 f"Uploads API refused {secret}/{filename}: {e}"
             )
 
         try:
-            project_path = self.gitlab_api.projects.get(
-                repo.source_id
-            ).path_with_namespace
+            project_paths = getattr(self, "_project_paths", {})
+            project_path = project_paths.get(repo.source_id)
+            if project_path is None:
+                project_path = self.gitlab_api.projects.get(
+                    repo.source_id
+                ).path_with_namespace
+                if not hasattr(self, "_project_paths"):
+                    self._project_paths = {}
+                self._project_paths[repo.source_id] = project_path
             url = (
                 f"{self.gitlab_config.GITLAB_URL.rstrip('/')}/"
                 f"{project_path}/uploads/{secret}/{filename}"
             )
-            response = self.gitlab_api.session.get(url, timeout=60)
-            if response.ok:
+            response = self.gitlab_api.session.get(
+                url,
+                timeout=getattr(
+                    self.gitlab_config,
+                    "REQUEST_TIMEOUT",
+                    60,
+                ),
+            )
+            content_type = response.headers.get("Content-Type", "")
+            if (
+                response.status_code != 404
+                and response.ok
+                and "text/html" not in content_type
+            ):
                 return response.content
             return None
         except (gitlab.GitlabError, requests.RequestException) as e:
@@ -309,6 +336,43 @@ class GitLabMigrationSource(MigrationSource):
         query = dict(parse_qsl(parts.query))
         query.update({"s": "512", "d": "404"})
         return parts._replace(query=urlencode(query)).geturl()
+
+
+    def download_avatar(self, avatar_url: str) -> bytes | None:
+        if not avatar_url:
+            return None
+        url = self._avatar_download_url(avatar_url)
+        if url is not None and not url.startswith("http"):
+            url = urljoin(
+                f"{self.gitlab_config.GITLAB_URL.rstrip('/')}/",
+                url,
+            )
+        try:
+            response = self.gitlab_api.session.get(
+                url,
+                timeout=getattr(
+                    self.gitlab_config,
+                    "REQUEST_TIMEOUT",
+                    60,
+                ),
+            )
+            content_type = response.headers.get("Content-Type", "")
+            if (
+                response.status_code != 404
+                and response.ok
+                and content_type.startswith("image/")
+            ):
+                return response.content
+            if response.status_code != 404:
+                fg_print.warning(
+                    f"Failed to download GitLab avatar {url}: "
+                    f"HTTP {response.status_code}"
+                )
+        except requests.RequestException as e:
+            fg_print.warning(
+                f"Failed to download GitLab avatar {url}: {e}"
+            )
+        return None
 
 
     def _iter_all_gpg_keys_of_user(self,
@@ -385,19 +449,41 @@ class GitLabMigrationSource(MigrationSource):
 
         # Some gitlab instances do not publish user emails, so we use a dummy email
 
-        try:
-            return user.email
-        except AttributeError:
-            pass
+        email = getattr(user, "email", None)
+        if email:
+            return email
 
-        try:
-            emails = list(self._iter_all_emails_of_user(user))
-            if emails:
-                return emails[0].email
-        except AttributeError, IterativeFetchError:
-            pass
+        public_email = getattr(user, "public_email", None)
+        if public_email is None:
+            try:
+                public_email = getattr(
+                    self.gitlab_api.users.get(user.id),
+                    "public_email",
+                    None,
+                )
+            except gitlab.GitlabError:
+                public_email = None
+        if public_email:
+            fg_print.info(
+                f"Using public email of user {user.username}"
+            )
+            return public_email
 
-        return f"{user.username}@noemail-git.local"
+        if self._is_gitlab_admin():
+            try:
+                emails = list(self._iter_all_emails_of_user(user))
+                if emails:
+                    return emails[0].email
+            except (AttributeError, IterativeFetchError, gitlab.GitlabError):
+                pass
+
+        placeholder = f"{user.username}@noemail-git.local"
+        fg_print.warning(
+            f"No email available for user {user.username} "
+            "(needs a public email or GitLab admin token), "
+            f"using {placeholder}"
+        )
+        return placeholder
 
 
 

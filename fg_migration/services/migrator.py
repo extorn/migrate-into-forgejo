@@ -526,6 +526,13 @@ class Migrator:
 
 
     def _download_avatar(self, url: str) -> bytes|None:
+        source_download = getattr(
+            getattr(self, "migration_source", None),
+            "download_avatar",
+            None,
+        )
+        if source_download is not None:
+            return source_download(url)
         try:
             response = requests.get(url, timeout=60)
             response.raise_for_status()

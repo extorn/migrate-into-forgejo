@@ -64,5 +64,9 @@ class MigrationSource(ABC):
         """Download an uploaded file from the source system."""
 
     @abstractmethod
+    def download_avatar(self, avatar_url: str) -> bytes | None:
+        """Download a source avatar, or return None when unavailable."""
+
+    @abstractmethod
     def list_mapped_forgejo_repository_roles(self) -> set[ForgejoRepositoryRole]:
         """return a list of all repository roles that you expect to use during an import."""

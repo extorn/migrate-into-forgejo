@@ -515,3 +515,25 @@ class GitHubMigrationSource(MigrationSource):
         except requests.RequestException:
             return None
         return None
+
+
+    def download_avatar(self, avatar_url: str) -> bytes | None:
+        try:
+            response = self.api.session.get(
+                avatar_url,
+                timeout=self.config.REQUEST_TIMEOUT,
+            )
+            if response.ok:
+                content_type = response.headers.get("Content-Type", "")
+                if content_type.startswith("image/"):
+                    return response.content
+            if response.status_code != 404:
+                fg_print.warning(
+                    f"Failed to download GitHub avatar {avatar_url}: "
+                    f"HTTP {response.status_code}"
+                )
+        except requests.RequestException as e:
+            fg_print.warning(
+                f"Failed to download GitHub avatar {avatar_url}: {e}"
+            )
+        return None

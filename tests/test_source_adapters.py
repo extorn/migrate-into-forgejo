@@ -387,6 +387,54 @@ class GitHubSourceBehaviorTests(unittest.TestCase):
 
 
 class GitLabSourceBehaviorTests(unittest.TestCase):
+    def test_public_email_is_used_before_placeholder(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_api = SimpleNamespace(
+            user=SimpleNamespace(is_admin=False),
+            users=SimpleNamespace(
+                get=Mock(
+                    return_value=SimpleNamespace(
+                        public_email="alice@example.com"
+                    )
+                )
+            ),
+        )
+        user = SimpleNamespace(
+            id=7,
+            username="alice",
+            email=None,
+            public_email=None,
+        )
+
+        email = source._build_or_extract_email(user)
+
+        self.assertEqual(email, "alice@example.com")
+
+    def test_download_avatar_rejects_signin_html(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_config = SimpleNamespace(
+            GITLAB_URL="https://gitlab.example.com",
+            REQUEST_TIMEOUT=60,
+        )
+        source.gitlab_api = SimpleNamespace(
+            session=SimpleNamespace(
+                get=Mock(
+                    return_value=SimpleNamespace(
+                        status_code=200,
+                        ok=True,
+                        headers={"Content-Type": "text/html"},
+                        content=b"<html>",
+                    )
+                )
+            )
+        )
+
+        result = source.download_avatar(
+            "/uploads/-/system/user/avatar/7/avatar.png"
+        )
+
+        self.assertIsNone(result)
+
     def test_cached_gitlab_user_prevents_user_reload(self):
         source = object.__new__(GitLabMigrationSource)
         source.source_system = "GitLab"
@@ -457,6 +505,8 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
             session=SimpleNamespace(
                 get=Mock(return_value=SimpleNamespace(
                     ok=True,
+                    status_code=200,
+                    headers={"Content-Type": "application/octet-stream"},
                     content=b"fallback",
                 ))
             ),

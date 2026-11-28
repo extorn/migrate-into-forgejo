@@ -181,6 +181,11 @@ GitHub requests automatically retry timeouts and server errors. Primary or secon
 rate limits are reported and the migration waits for `Retry-After`, `X-RateLimit-Reset`,
 or a short default delay before retrying.
 
+GitLab users use a public email or admin-visible email when available; otherwise the
+placeholder address is retained. Private avatars and uploads are downloaded through
+the authenticated GitLab session, while 404 responses and sign-in HTML are treated as
+unavailable files rather than valid downloads.
+
 [migrate]
 
 ### Instance source
