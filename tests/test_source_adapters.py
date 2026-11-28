@@ -10,6 +10,10 @@ from fg_migration.adapters.source_github import GitHubApi, GitHubError, GitHubMi
 from fg_migration.adapters.source_gitlab import GitLabMigrationSource
 from fg_migration.core.config_types import GitHubConfig
 from fg_migration.core.canonical_types import CanonicalRepo
+from fg_migration.core.canonical_types import (
+    CanonicalOrganization,
+    CanonicalSystemUser,
+)
 
 
 class GitHubApiTests(unittest.TestCase):
@@ -168,6 +172,77 @@ class GitHubApiTests(unittest.TestCase):
 
 
 class GitHubSourceBehaviorTests(unittest.TestCase):
+    def test_cached_repository_item_prevents_rebuild(self):
+        cached_repo = CanonicalRepo(
+            is_individual=False,
+            username="cached",
+            name="cached",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitHub",
+            source_id="123",
+        )
+        cache = SimpleNamespace(
+            get=Mock(return_value=None),
+            put=Mock(),
+        )
+        api = SimpleNamespace(
+            paginate=Mock(return_value=[
+                {
+                    "id": 123,
+                    "name": "cached",
+                    "owner": {"type": "Organization", "login": "group"},
+                    "clone_url": "",
+                    "private": False,
+                    "description": "",
+                    "archived": False,
+                }
+            ])
+        )
+        source = GitHubMigrationSource(
+            api=api,
+            config=SimpleNamespace(
+                GITHUB_TOKEN="token",
+                GITHUB_URL="https://github.com",
+                API_MAX_PAGE_SIZE=100,
+            ),
+            cache=cache,
+        )
+
+        # The cache payload should represent a canonical repository.
+        cache_payload = {
+            "__type__": "CanonicalRepo",
+            "is_individual": False,
+            "username": "cached",
+            "name": "cached",
+            "description": "",
+            "owner_name": "group",
+            "clone_url": "",
+            "is_private": False,
+            "auth_password": None,
+            "auth_username": None,
+            "auth_token": None,
+            "source_system": "GitHub",
+            "source_id": "123",
+            "source_type": "Repository",
+            "is_archived": False,
+        }
+        cache.get.side_effect = lambda key: (
+            cache_payload
+            if key.startswith("github/items/repositories/")
+            else None
+        )
+
+        repos = source.list_repositories()
+
+        self.assertEqual(repos[0].username, "cached")
+        api.paginate.assert_called_once()
+
     def make_source(self, api):
         return GitHubMigrationSource(
             api=api,
@@ -312,6 +387,37 @@ class GitHubSourceBehaviorTests(unittest.TestCase):
 
 
 class GitLabSourceBehaviorTests(unittest.TestCase):
+    def test_cached_gitlab_user_prevents_user_reload(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.source_system = "GitLab"
+        source.cache = SimpleNamespace(
+            get=Mock(return_value={
+                "gpg_keys": [],
+                "keys": [],
+                "email": "cached@example.com",
+                "full_name": "Cached User",
+                "password": None,
+                "username": "cached",
+                "source_system": "GitLab",
+                "avatar_url": None,
+            }),
+            put=Mock(),
+        )
+        source.gitlab_migration_config = SimpleNamespace(
+            IGNORED_GITLAB_SYSTEM_USERS=frozenset(),
+            IGNORE_GITLAB_SYSTEM_USERS=False,
+        )
+        source.gitlab_api = SimpleNamespace()
+        source._iter_all_users = Mock(return_value=[
+            SimpleNamespace(id=7, username="cached")
+        ])
+        source._is_ignore_gitlab_user = Mock(return_value=False)
+
+        users = source._list_system_users_uncached()
+
+        self.assertEqual(len(users), 1)
+        self.assertEqual(users[0].username, "cached")
+        source._is_ignore_gitlab_user.assert_not_called()
     def test_upload_api_download_returns_content(self):
         source = object.__new__(GitLabMigrationSource)
         source.gitlab_api = SimpleNamespace(

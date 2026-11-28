@@ -218,6 +218,20 @@ class GitHubMigrationSource(MigrationSource):
             self.cache.put(key, result)
         return result
 
+
+    def _item_get(self, key: str, cls):
+        if self.cache is None:
+            return None
+        value = self.cache.get(key)
+        if value is None:
+            return None
+        return dataclass_from_dict(value, cls)
+
+
+    def _item_put(self, key: str, value) -> None:
+        if self.cache is not None:
+            self.cache.put(key, value)
+
     def list_repositories(self) -> list[CanonicalRepo]:
         def load():
             repos = []
@@ -225,24 +239,32 @@ class GitHubMigrationSource(MigrationSource):
                 "/user/repos",
                 {"affiliation": "owner,collaborator,organization_member"},
             ):
+                cache_key = f"github/items/repositories/{repo['id']}"
+                cached_repo = self._item_get(cache_key, CanonicalRepo)
+                if cached_repo is not None:
+                    repos.append(cached_repo)
+                    continue
                 owner = repo["owner"]
-                repos.append(
-                    CanonicalRepo(
-                        source_system=self.source_system,
-                        source_id=str(repo["id"]),
-                        is_individual=owner["type"] == "User",
-                        username=repo["name"],
-                        name=repo["name"],
-                        owner_name=owner["login"],
-                        clone_url=repo["clone_url"],
-                        is_private=bool(repo.get("private")),
-                        description=repo.get("description") or "",
-                        auth_username=None,
-                        auth_password=None,
-                        auth_token=self.config.GITHUB_TOKEN,
-                        source_type="Repository",
-                        is_archived=bool(repo.get("archived")),
-                    )
+                canonical_repo = CanonicalRepo(
+                    source_system=self.source_system,
+                    source_id=str(repo["id"]),
+                    is_individual=owner["type"] == "User",
+                    username=repo["name"],
+                    name=repo["name"],
+                    owner_name=owner["login"],
+                    clone_url=repo["clone_url"],
+                    is_private=bool(repo.get("private")),
+                    description=repo.get("description") or "",
+                    auth_username=None,
+                    auth_password=None,
+                    auth_token=self.config.GITHUB_TOKEN,
+                    source_type="Repository",
+                    is_archived=bool(repo.get("archived")),
+                )
+                repos.append(canonical_repo)
+                self._item_put(
+                    f"github/items/repositories/{repo['id']}",
+                    canonical_repo,
                 )
             return repos
 
@@ -252,6 +274,14 @@ class GitHubMigrationSource(MigrationSource):
         def load():
             organizations = []
             for org in self.api.paginate("/user/orgs"):
+                cache_key = f"github/items/organizations/{org['login']}"
+                cached_org = self._item_get(
+                    cache_key,
+                    CanonicalOrganization,
+                )
+                if cached_org is not None:
+                    organizations.append(cached_org)
+                    continue
                 details = self.api.get(f"/orgs/{org['login']}")
                 memberships = []
                 owners = {
@@ -282,15 +312,18 @@ class GitHubMigrationSource(MigrationSource):
                             ),
                         )
                     )
-                organizations.append(
-                    CanonicalOrganization(
-                        source_system=self.source_system,
-                        source_type="Organization",
-                        username=org["login"],
-                        full_name=details.get("name") or org["login"],
-                        description=details.get("description") or "",
-                        memberships=memberships,
-                    )
+                canonical_org = CanonicalOrganization(
+                    source_system=self.source_system,
+                    source_type="Organization",
+                    username=org["login"],
+                    full_name=details.get("name") or org["login"],
+                    description=details.get("description") or "",
+                    memberships=memberships,
+                )
+                organizations.append(canonical_org)
+                self._item_put(
+                    f"github/items/organizations/{org['login']}",
+                    canonical_org,
                 )
             return CanonicalOrganizations(
                 source_type="Organizations",
@@ -382,6 +415,15 @@ class GitHubMigrationSource(MigrationSource):
 
                 for user_id, login in user_ids.items():
                     try:
+                        cache_key = f"github/items/users/{user_id}"
+                        cached_user = self._item_get(
+                            cache_key,
+                            CanonicalSystemUser,
+                        )
+                        if cached_user is not None:
+                            users.append(cached_user)
+                            continue
+
                         details = self.api.get(f"/users/{login}")
                         email = details.get("email")
                         if login == me["login"] and not email:
@@ -421,8 +463,7 @@ class GitHubMigrationSource(MigrationSource):
                                 f"/users/{login}/gpg_keys"
                             )
                         ]
-                        users.append(
-                            CanonicalSystemUser(
+                        canonical_user = CanonicalSystemUser(
                                 gpg_keys=gpg_keys,
                                 keys=keys,
                                 email=email,
@@ -431,8 +472,9 @@ class GitHubMigrationSource(MigrationSource):
                                 username=login,
                                 source_system=self.source_system,
                                 avatar_url=details.get("avatar_url"),
-                            )
                         )
+                        users.append(canonical_user)
+                        self._item_put(cache_key, canonical_user)
                     except GitHubError as e:
                         fg_print.warning(
                             f"Failed to load GitHub user {login}: {e}"

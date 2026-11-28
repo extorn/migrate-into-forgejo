@@ -70,6 +70,20 @@ class GitLabMigrationSource(MigrationSource):
             self.cache.put(key, result)
         return result
 
+
+    def _item_get(self, key: str, cls):
+        if self.cache is None:
+            return None
+        value = self.cache.get(key)
+        if value is None:
+            return None
+        return dataclass_from_dict(value, cls)
+
+
+    def _item_put(self, key: str, value) -> None:
+        if self.cache is not None:
+            self.cache.put(key, value)
+
     def _load_access_levels_roles_map(self, path: str) -> dict[int,ForgejoRepositoryRole]:
         with open(path, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f)
@@ -758,7 +772,15 @@ class GitLabMigrationSource(MigrationSource):
                     f"name={group.name} path={group.path} fullname={group.full_name}"
                 )
 
-                canonical_org = self._build_organization_from_group(group=group)
+                cache_key = f"gitlab/items/groups/{group.id}"
+                canonical_org = self._item_get(
+                    cache_key,
+                    CanonicalOrganization,
+                )
+                if canonical_org is None:
+                    canonical_org = self._build_organization_from_group(group=group)
+                    if canonical_org is not None:
+                        self._item_put(cache_key, canonical_org)
                 organizations.members.append(canonical_org)
 
                 if canonical_org.username is None:
@@ -788,6 +810,15 @@ class GitLabMigrationSource(MigrationSource):
         canonical_users : list[CanonicalSystemUser] = []
         try:
             for user in self._iter_all_users():
+                cache_key = f"gitlab/items/users/{getattr(user, 'id', user.username)}"
+                cached_user = self._item_get(
+                    cache_key,
+                    CanonicalSystemUser,
+                )
+                if cached_user is not None:
+                    canonical_users.append(cached_user)
+                    continue
+
                 if self._is_ignore_gitlab_user(user.username):
                     if self.gitlab_migration_config.IGNORE_GITLAB_SYSTEM_USERS is True:
                         fg_print.warning(f"Ignored a GitLab specific system user {user.username}."
@@ -826,14 +857,18 @@ class GitLabMigrationSource(MigrationSource):
                                    "import will need to be run again for Users.")
                     continue
 
-                canonical_users.append(CanonicalSystemUser(gpg_keys=canonical_gpg_keys,
-                                                           keys=canonical_keys,
-                                                           email=email_address,
-                                                           full_name=user.name,
-                                                           password=None,
-                                                           username=user.username,
-                                                           source_system=self.source_system,
-                                                           avatar_url=avatar_url))
+                canonical_user = CanonicalSystemUser(
+                    gpg_keys=canonical_gpg_keys,
+                    keys=canonical_keys,
+                    email=email_address,
+                    full_name=user.name,
+                    password=None,
+                    username=user.username,
+                    source_system=self.source_system,
+                    avatar_url=avatar_url,
+                )
+                canonical_users.append(canonical_user)
+                self._item_put(cache_key, canonical_user)
         except IterativeFetchError:
             fg_print.error("Failed to load all Users, import will need to be run again for Users.")
 

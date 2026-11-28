@@ -226,6 +226,10 @@ source=gitlab
 ### Cache source listings for this many hours; use --refresh-cache to bypass it
 #source_cache_hours=24
 
+Source listings and individual repositories, organizations, and users are cached as
+they are read. An interrupted run can reuse completed items instead of fetching them
+again. Use `--refresh-cache` to ignore source cache entries.
+
 ### Resume interrupted users, organizations, and repository steps automatically
 #enable_checkpoints=True
 
