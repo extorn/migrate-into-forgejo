@@ -523,6 +523,67 @@ class ForgejoDestinationOperationTests(unittest.TestCase):
             [{"page": 1, "limit": 2}, {"page": 2, "limit": 2}],
         )
 
+    def test_iter_forgejo_teams_fetches_pages_for_organization(self):
+        destination = self.make_destination()
+        destination.forgejo_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        teams_on_first_page = [
+            SimpleNamespace(name="developers"),
+            SimpleNamespace(name="maintainers"),
+        ]
+        destination.fg_api.organization = SimpleNamespace(
+            org_list_teams=Mock(side_effect=[teams_on_first_page, []])
+        )
+
+        teams = list(destination.iter_forgejo_teams("engineering"))
+
+        self.assertEqual(teams, teams_on_first_page)
+        self.assertEqual(
+            [
+                call.kwargs
+                for call in destination.fg_api.organization.org_list_teams.call_args_list
+            ],
+            [
+                {"org": "engineering", "page": 1, "limit": 2},
+                {"org": "engineering", "page": 2, "limit": 2},
+            ],
+        )
+
+    def test_iter_forgejo_team_members_uses_team_id_and_pagination(self):
+        destination = self.make_destination()
+        destination.forgejo_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        member = SimpleNamespace(login="alice")
+        destination.fg_api.organization = SimpleNamespace(
+            org_list_team_members=Mock(return_value=[member])
+        )
+        team = SimpleNamespace(id=12, name="developers")
+
+        members = list(destination.iter_forgejo_team_members(team))
+
+        self.assertEqual(members, [member])
+        destination.fg_api.organization.org_list_team_members.assert_called_once_with(
+            id=12,
+            page=1,
+            limit=2,
+        )
+
+    def test_iter_forgejo_repository_teams_uses_non_paginated_api(self):
+        destination = self.make_destination()
+        destination.forgejo_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        team = SimpleNamespace(name="developers")
+        destination.fg_api.repository = SimpleNamespace(
+            repo_list_teams=Mock(return_value=[team])
+        )
+
+        teams = list(
+            destination.iter_forgejo_teams_in_repository("engineering", "project")
+        )
+
+        self.assertEqual(teams, [team])
+        destination.fg_api.repository.repo_list_teams.assert_called_once_with(
+            owner="engineering",
+            repo="project",
+        )
+
     def test_forgejo_user_exists_when_user_is_found(self):
         destination = self.make_destination()
         destination.fg_api.user = SimpleNamespace(
