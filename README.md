@@ -248,6 +248,10 @@ the cache; they are restored from `.migrate.ini` on each run.
 ### Resume interrupted users, organizations, and repository steps automatically
 #enable_checkpoints=True
 
+Resume warnings show the last item, the next restart position, and the number of
+earlier items skipped. If the checkpointed item is no longer listed, the step
+restarts from the beginning and reports that change.
+
 
 
 [migrate.gitlab]
