@@ -55,6 +55,7 @@ The migration CLI also supports:
 
 * `--refresh-cache` - ignore cached source listings and fetch them again
 * `--from-start` - restart checkpointed steps from the first item
+* `--attachments` - copy uploaded files linked in issues, merge/pull requests, and comments into Forgejo
 
 ## Configuration Files
 

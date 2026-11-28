@@ -1,5 +1,6 @@
 """module contains only interface definition for MigrationSource"""
 from abc import ABC, abstractmethod
+import re
 
 from fg_migration.core.canonical_types import (CanonicalOrganizations, CanonicalRepo,
                                                CanonicalRepoMemberships, CanonicalSystemUser)
@@ -47,6 +48,16 @@ class MigrationSource(ABC):
            source system access level based on whether upgrade or downgrade are permitted.
            The precise logic over prefering closest match or downgrade vs upgrade if allowed
            for example is not defined at present."""
+
+    @abstractmethod
+    def upload_link_pattern(self) -> re.Pattern:
+        """Regex matching uploaded files linked by the source system."""
+
+    @abstractmethod
+    def download_upload(
+        self, repo: CanonicalRepo, secret: str, filename: str
+    ) -> bytes | None:
+        """Download an uploaded file from the source system."""
 
     @abstractmethod
     def list_mapped_forgejo_repository_roles(self) -> set[ForgejoRepositoryRole]:

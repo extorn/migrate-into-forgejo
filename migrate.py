@@ -4,7 +4,7 @@
 # and collaborators from GitLab to Forgejo
 #
 """
-Usage: migrate.py [--debug] [--users] [--groups] [--projects] [--membership] [--all] [--notify] [--refresh-cache] [--from-start]
+Usage: migrate.py [--debug] [--users] [--groups] [--projects] [--membership] [--attachments] [--all] [--notify] [--refresh-cache] [--from-start]
        migrate.py --help
 
 Migration script to import users, groups, projects, and group/user membership
@@ -17,6 +17,7 @@ Options
   --groups      migrate groups
   --projects    migrate projects
   --membership  migrate project membership
+  --attachments copy source-uploaded files linked in issues and comments
   --all         migrate all
   --notify      send notification to users
   --refresh-cache  ignore cached source listings and fetch them again
@@ -33,6 +34,7 @@ from fg_migration.core.migration_source import SourceFactory
 from fg_migration.core.config_types import (ForgejoConfig, MigrationConfig)
 from fg_migration.adapters.destination_forgejo import ForgejoDestination
 from fg_migration.services.migrator import Migrator
+from fg_migration.services.attachment_migrator import AttachmentMigrator
 from fg_migration.core.json_cache import JsonCache
 
 from fg_migration.utils import fg_print
@@ -114,9 +116,13 @@ def main() -> int:
     run_groups = args["--groups"] or args["--all"]
     run_projects = args["--projects"] or args["--all"]
     run_membership = args["--membership"] or args["--all"]
+    run_attachments = args["--attachments"] or args["--all"]
 
     # IMPORT NOTHING ?
-    if not (run_users or run_groups or run_projects or run_membership):
+    if not (
+        run_users or run_groups or run_projects
+        or run_membership or run_attachments
+    ):
         fg_print.info("")
         fg_print.warning("No migration option(s) selected, nothing to do")
         return 0
@@ -134,6 +140,18 @@ def main() -> int:
         # IMPORT Repositories (Projects) AND OR Collaborators (Memberships of Projects)
         if run_projects or run_membership:
             migrator.import_repos(import_repo_content=run_projects)
+        if run_attachments:
+            AttachmentMigrator(
+                migration_source=migration_source,
+                migration_dest=migration_dest,
+                done_cache=(
+                    migrator.checkpoint_cache
+                    if migration_config.ENABLE_CHECKPOINTS
+                    else None
+                ),
+                checkpoint_cache=migrator.checkpoint_cache,
+                from_start=migrator.from_start,
+            ).migrate_attachments()
     except Exception as e:
         fg_print.error(str(e))
         return 1

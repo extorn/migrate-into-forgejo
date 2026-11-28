@@ -8,6 +8,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import gitlab  # pip install python-gitlab
 import gitlab.v4 # pylint: disable=no-name-in-module
 import gitlab.v4.objects
+import requests
 import yaml
 
 from fg_migration.adapters.gitlab_types import GitLabApiPaginator, IterativeFetchError
@@ -243,6 +244,47 @@ class GitLabMigrationSource(MigrationSource):
 
     def _is_gitlab_admin(self) -> bool:
         return bool(getattr(self.gitlab_api.user, "is_admin", False))
+
+
+    def upload_link_pattern(self) -> re.Pattern:
+        return re.compile(
+            r"(?:https?://[^\s()<>\"'\[\]]*?)?/uploads/"
+            r"(?P<secret>[0-9a-f]{32})/"
+            r"(?P<filename>[^\s()<>\"'\[\]?#]+)"
+        )
+
+
+    def download_upload(
+        self, repo: CanonicalRepo, secret: str, filename: str
+    ) -> bytes | None:
+        try:
+            response = self.gitlab_api.http_get(
+                f"/projects/{repo.source_id}/uploads/{secret}/{filename}",
+                raw=True,
+            )
+            return response.content
+        except gitlab.GitlabError as e:
+            fg_print.debug(
+                f"Uploads API refused {secret}/{filename}: {e}"
+            )
+
+        try:
+            project_path = self.gitlab_api.projects.get(
+                repo.source_id
+            ).path_with_namespace
+            url = (
+                f"{self.gitlab_config.GITLAB_URL.rstrip('/')}/"
+                f"{project_path}/uploads/{secret}/{filename}"
+            )
+            response = self.gitlab_api.session.get(url, timeout=60)
+            if response.ok:
+                return response.content
+            return None
+        except (gitlab.GitlabError, requests.RequestException) as e:
+            fg_print.debug(
+                f"Failed to download upload {secret}/{filename}: {e}"
+            )
+            return None
 
 
     @staticmethod
