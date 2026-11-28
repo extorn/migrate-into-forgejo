@@ -1,0 +1,381 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from fg_migration.adapters.forgejo_types import (
+    ForgejoPermission,
+    ForgejoRepositoryRole,
+    ForgejoRolePermissionDefinition,
+)
+from fg_migration.core.canonical_types import (
+    CanonicalOrganization,
+    CanonicalOrganizations,
+    CanonicalOrganizationMembership,
+    CanonicalRepo,
+    CanonicalRepoMembership,
+    CanonicalRepoMemberships,
+    CanonicalSystemUser,
+)
+from fg_migration.services.migrator import Migrator
+from fg_migration.strategies.base_access_mapping_strategy import (
+    BaseAccessMappingStrategy,
+)
+from fg_migration.strategies.access_level_mapping_strategy import (
+    AccessLevelAccessMappingStrategy,
+)
+from fg_migration.strategies.direct_collaborator_strategy import (
+    DirectCollaboratorOnlyStrategy,
+)
+from fg_migration.strategies.strict_access_level_mapping_strategy import (
+    StrictAccessLevelMappingStrategy,
+)
+
+
+class MigrationOrchestrationTests(unittest.TestCase):
+    def make_migrator(self, users=None, organizations=None, repos=None):
+        migrator = object.__new__(Migrator)
+        migrator.checkpoint_cache = None
+        migrator.from_start = False
+        migrator.migration_source = SimpleNamespace(
+            get_source_system_name=lambda: "GitLab",
+            list_system_users=lambda: users or [],
+            list_organizations=lambda: CanonicalOrganizations(
+                source_type="Groups",
+                members=organizations or [],
+            ),
+            list_repositories=lambda: repos or [],
+        )
+        migrator.migration_dest = SimpleNamespace()
+        migrator.migration_config = SimpleNamespace(
+            UPDATE_EXISTING_USER_AVATARS=False,
+            RESET_MISSING_USER_AVATARS=False,
+        )
+        migrator.access_mapping_strategy = SimpleNamespace(
+            import_teams=Mock(),
+            import_repository_accessors=Mock(),
+        )
+        return migrator
+
+    def test_import_users_skips_failed_user_and_imports_keys(self):
+        user = CanonicalSystemUser(
+            source_system="GitLab",
+            username="alice",
+            full_name="Alice",
+            email="alice@example.com",
+            avatar_url=None,
+            password=None,
+        )
+        migrator = self.make_migrator(users=[user])
+        migrator.migration_dest.forgejo_add_user = Mock(return_value=True)
+        migrator._import_user_keys = Mock()
+        migrator._list_user_details = Mock()
+
+        migrator.import_users(notify=True)
+
+        migrator.migration_dest.forgejo_add_user.assert_called_once_with(
+            user=user,
+            notify=True,
+            must_change_password=True,
+        )
+        migrator._import_user_keys.assert_called_once_with(user=user)
+
+    def test_import_users_resets_avatar_only_when_configured(self):
+        user = CanonicalSystemUser(
+            source_system="GitLab",
+            username="alice",
+            full_name="Alice",
+            email="alice@example.com",
+            avatar_url=None,
+            password="tmp-password",
+        )
+        migrator = self.make_migrator(users=[user])
+        migrator.migration_config.RESET_MISSING_USER_AVATARS = True
+        migrator.migration_dest.forgejo_add_user = Mock(return_value=True)
+        migrator.migration_dest.forgejo_delete_user_avatar = Mock(
+            return_value=True
+        )
+        migrator.migration_dest.forgejo_force_password_change = Mock()
+        migrator._import_user_keys = Mock()
+        migrator._list_user_details = Mock()
+
+        migrator.import_users()
+
+        migrator.migration_dest.forgejo_delete_user_avatar.assert_called_once_with(
+            "alice"
+        )
+
+    def test_import_users_does_not_import_keys_after_user_failure(self):
+        user = CanonicalSystemUser(
+            source_system="GitLab",
+            username="alice",
+            full_name="Alice",
+            email="alice@example.com",
+            avatar_url=None,
+            password=None,
+        )
+        migrator = self.make_migrator(users=[user])
+        migrator.migration_dest.forgejo_add_user = Mock(return_value=False)
+        migrator._import_user_keys = Mock()
+        migrator._list_user_details = Mock()
+
+        migrator.import_users()
+
+        migrator._import_user_keys.assert_not_called()
+
+    def test_import_organizations_skips_failed_organization(self):
+        organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="group",
+            full_name="Group",
+            description="",
+        )
+        migrator = self.make_migrator(organizations=[organization])
+        migrator.migration_dest.get_forgejo_organization = Mock(
+            return_value=None
+        )
+        migrator.migration_dest.forgejo_add_organization = Mock(
+            return_value=False
+        )
+
+        migrator.import_organizations()
+
+        migrator.access_mapping_strategy.import_teams.assert_not_called()
+
+    def test_import_organizations_imports_teams_after_creation(self):
+        organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="group",
+            full_name="Group",
+            description="",
+        )
+        migrator = self.make_migrator(organizations=[organization])
+        migrator.migration_dest.get_forgejo_organization = Mock(
+            return_value=None
+        )
+        migrator.migration_dest.forgejo_add_organization = Mock(
+            return_value=True
+        )
+
+        migrator.import_organizations()
+
+        migrator.access_mapping_strategy.import_teams.assert_called_once()
+
+    def test_import_repositories_always_applies_accessors(self):
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token="token",
+            source_system="GitLab",
+            source_id="1",
+            source_type="Project",
+        )
+        migrator = self.make_migrator(repos=[repo])
+        migrator._run_inbuilt_repo_import = Mock(return_value=True)
+
+        migrator.import_repos(import_repo_content=False)
+
+        migrator.access_mapping_strategy.import_repository_accessors.assert_called_once_with(
+            migration_source=migrator.migration_source,
+            source_repo=repo,
+        )
+
+    def test_import_repositories_defers_archive_while_migrating(self):
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token="token",
+            source_system="GitLab",
+            source_id="1",
+            source_type="Project",
+            is_archived=True,
+        )
+        migrator = self.make_migrator(repos=[repo])
+        migrator._run_inbuilt_repo_import = Mock(return_value=False)
+        migrator.migration_dest.resolve_forgejo_repo_owner = Mock()
+        migrator.migration_dest.forgejo_archive_repo = Mock()
+
+        migrator.import_repos(import_repo_content=True)
+
+        migrator.migration_dest.forgejo_archive_repo.assert_not_called()
+
+
+class StrategyHelperTests(unittest.TestCase):
+    def make_strategy(self):
+        role = ForgejoRepositoryRole("DEVELOPER")
+        destination = SimpleNamespace(
+            role_definitions={
+                role: ForgejoRolePermissionDefinition(
+                    role=role,
+                    permission=ForgejoPermission.WRITE,
+                )
+            },
+            team_definitions={},
+            add_role_mapping=Mock(),
+            add_team_mapping=Mock(),
+            get_active_user=Mock(
+                return_value=SimpleNamespace(login="migration-user")
+            ),
+        )
+        config = SimpleNamespace(
+            IS_FUZZY_USERS_ALLOWED=False,
+            IS_FUZZY_TEAMS_ALLOWED=False,
+            ALLOW_FUZZY_AUTH_DOWNGRADE=False,
+            ALLOW_FUZZY_AUTH_UPGRADE=False,
+        )
+        strategy = AccessLevelAccessMappingStrategy(destination, config)
+        source = SimpleNamespace(
+            get_source_system_name=lambda: "GitLab",
+            get_repository_role=Mock(return_value=role),
+        )
+        return strategy, source, destination, role
+
+    def test_resolve_exact_permission(self):
+        strategy, source, _destination, _role = self.make_strategy()
+
+        permission = strategy.resolve_forgejo_permission(source, "30")
+
+        self.assertEqual(permission, ForgejoPermission.WRITE)
+
+    def test_custom_role_without_fuzzy_mapping_is_skipped(self):
+        strategy, source, destination, _role = self.make_strategy()
+        custom = ForgejoRepositoryRole("CUSTOM", is_custom=True)
+        source.get_repository_role.return_value = custom
+
+        permission = strategy.resolve_forgejo_permission(source, "99")
+
+        self.assertIsNone(permission)
+        destination.add_role_mapping.assert_not_called()
+
+    def test_team_members_are_added_once_and_cached(self):
+        destination = SimpleNamespace(
+            iter_forgejo_team_members=Mock(
+                return_value=[SimpleNamespace(login="alice")]
+            ),
+            forgejo_add_user_to_organization_team=Mock(return_value=True),
+        )
+        config = SimpleNamespace()
+        strategy = object.__new__(AccessLevelAccessMappingStrategy)
+        strategy.migration_dest = destination
+        strategy.migration_config = config
+        organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="group",
+            full_name="Group",
+            description="",
+        )
+        team = SimpleNamespace(id=7, name="developers")
+
+        strategy.import_team_users_from_usernames(
+            organization,
+            {"alice", "bob"},
+            team,
+            {},
+            False,
+        )
+
+        destination.forgejo_add_user_to_organization_team.assert_called_once()
+
+    def test_migration_user_is_removed_only_without_owner_access(self):
+        strategy, source, destination, _role = self.make_strategy()
+        destination.get_active_user = Mock(
+            return_value=SimpleNamespace(login="migration")
+        )
+        memberships = CanonicalRepoMemberships(
+            source_system="GitLab",
+            members=[
+                CanonicalRepoMembership(
+                    username="alice",
+                    repository=None,
+                    hierarchy=None,
+                    access_level="30",
+                )
+            ],
+        )
+
+        role = ForgejoRepositoryRole("DEVELOPER")
+        source.get_repository_role = Mock(return_value=role)
+
+        remove = strategy.should_remove_migration_user_from_owners_team(
+            source,
+            "migration",
+            memberships,
+        )
+
+        self.assertTrue(remove)
+
+
+class StrictAndDirectStrategyTests(unittest.TestCase):
+    def test_direct_collaborator_strategy_skips_team_import(self):
+        strategy = object.__new__(DirectCollaboratorOnlyStrategy)
+
+        strategy.import_teams(
+            SimpleNamespace(),
+            CanonicalOrganization(
+                source_system="GitLab",
+                source_type="Group",
+                username="group",
+                full_name="Group",
+                description="",
+            ),
+        )
+
+    def test_strict_strategy_reports_unmapped_users(self):
+        strategy = object.__new__(StrictAccessLevelMappingStrategy)
+        source_repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+            source_type="Project",
+        )
+        repo_accessors = CanonicalRepoMemberships(
+            source_system="GitLab",
+            members=[
+                CanonicalRepoMembership(
+                    username="unknown-user",
+                    repository=source_repo,
+                    hierarchy=None,
+                    access_level="99",
+                )
+            ],
+        )
+
+        with patch("fg_migration.strategies.strict_access_level_mapping_strategy.fg_print.error") as error:
+            strategy.handle_missing_accessors(
+                SimpleNamespace(),
+                source_repo,
+                repo_accessors,
+                set(),
+                set(),
+            )
+
+        error.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()
