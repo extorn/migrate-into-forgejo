@@ -109,6 +109,8 @@ forgejo_token = <your-forgejo-token>
 #forgejo_client_auth_key = /path/to/forgejo_client_auth_key.pem
 # Max records to retrieve in a single API call to Forgejo
 #forgejo_api_max_page_size=50
+# Seconds before a Forgejo API request times out
+#forgejo_api_request_timeout=60
 
 
 [gitlab]
@@ -129,6 +131,8 @@ gitlab_admin_pass = <your-gitlab-password>
 #gitlab_client_auth_key = /path/to/gitlab_client_auth_key.pem
 # Max records to retrieve in a single API call to GitLab
 #gitlab_api_max_page_size=50
+# Seconds before a GitLab API request times out
+#gitlab_api_request_timeout=60
 
 [migrate]
 

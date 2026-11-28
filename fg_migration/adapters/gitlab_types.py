@@ -44,8 +44,19 @@ class GitLabApiPaginator:
                     try:
                         page_of_data = fetch_page_from_api(self.gl_api,page_idx, self.max_page_size)
                         break
-                    except TimeoutError:
+                    except (gitlab.GitlabHttpError,
+                            gitlab.GitlabConnectionError,
+                            requests.exceptions.Timeout,
+                            requests.exceptions.ConnectionError) as e:
+                        status = getattr(e, "response_code", None)
+                        is_transient = (isinstance(e, (gitlab.GitlabConnectionError,
+                                                       requests.exceptions.Timeout,
+                                                       requests.exceptions.ConnectionError))
+                                        or status == 429
+                                        or (status is not None and 500 <= status < 600))
                         if attempt == 2:
+                            raise
+                        if not is_transient:
                             raise
                         time.sleep(2 ** attempt)
                 yield from page_of_data
@@ -76,10 +87,13 @@ class GitLabApiBuilder:
             cert_path = self.config.GITLAB_CLIENT_AUTH_CERT
             key_path = self.config.GITLAB_CLIENT_AUTH_KEY
             session.cert = (cert_path, key_path)
+        session.hooks["response"].append(self._report_rate_limit)
         # private token or personal token authentication
         gl = gitlab.Gitlab(url = self.config.GITLAB_URL,
                            private_token=self.config.GITLAB_TOKEN,
-                           session=session)
+                           session=session,
+                           timeout=self.config.REQUEST_TIMEOUT,
+                           retry_transient_errors=True)
         try:
             gl.auth()
         except gitlab.GitlabAuthenticationError:
@@ -102,3 +116,19 @@ class GitLabApiBuilder:
         if version_tuple[0] == "unknown" and version_tuple[0] == "unknown":
             return False
         return True
+
+    @staticmethod
+    def _report_rate_limit(response: requests.Response, *_args, **_kwargs) -> None:
+        if response.status_code != 429:
+            return
+        wait = response.headers.get("Retry-After")
+        if wait is None and "RateLimit-Reset" in response.headers:
+            try:
+                wait = str(max(0, int(int(response.headers["RateLimit-Reset"]) - time.time())))
+            except ValueError:
+                wait = None
+        endpoint = response.request.path_url.split("?")[0] if response.request else ""
+        fg_print.warning(
+            f"GitLab rate limit reached ({endpoint}), waiting "
+            f"{wait + 's' if wait is not None else 'a moment'} before retrying..."
+        )

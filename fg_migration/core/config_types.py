@@ -58,6 +58,7 @@ class ForgejoConfig:
     FORGEJO_API_URL : str
     FORGEJO_API_TOKEN : str
     API_MAX_PAGE_SIZE : int
+    API_REQUEST_TIMEOUT : int
 
 
     @classmethod
@@ -76,6 +77,8 @@ class ForgejoConfig:
             FORGEJO_API_TOKEN = config.get(section, option="forgejo_token"),
             API_MAX_PAGE_SIZE = config.getint(section, option="forgejo_api_max_page_size",
                                                      fallback=50),
+            API_REQUEST_TIMEOUT = config.getint(section, option="forgejo_api_request_timeout",
+                                                 fallback=60),
         )
 
 
@@ -91,6 +94,7 @@ class GitLabConfig:
     GITLAB_ADMIN_PASS : str | None
     GITLAB_SYNC_CONNECTION_TYPE : str | None
     API_MAX_PAGE_SIZE : int
+    REQUEST_TIMEOUT : int
     MAX_DESCENDANT_GROUP_DEPTH : int = 20 #TODO expose to a config (20 is GitLab documented max)
     MAX_SUB_GROUP_DEPTH : int = 20 #TODO expose to a config (20 is GitLab documented max)
 
@@ -110,6 +114,8 @@ class GitLabConfig:
                                                      fallback="https"),
             API_MAX_PAGE_SIZE = config.getint(section, option="gitlab_api_max_page_size",
                                                      fallback=50),
+            REQUEST_TIMEOUT = config.getint(section, option="gitlab_api_request_timeout",
+                                             fallback=60),
 
         )
 
