@@ -391,6 +391,51 @@ class ForgejoDestinationOperationTests(unittest.TestCase):
             [{"page": 1, "limit": 2}, {"page": 2, "limit": 2}],
         )
 
+    def test_forgejo_user_exists_when_user_is_found(self):
+        destination = self.make_destination()
+        destination.fg_api.user = SimpleNamespace(
+            get=Mock(return_value=SimpleNamespace(login="alice", full_name="Alice"))
+        )
+
+        result = destination.forgejo_user_exists("alice")
+
+        self.assertTrue(result)
+        destination.fg_api.user.get.assert_called_once_with("alice")
+
+    def test_forgejo_user_does_not_exist_when_not_found(self):
+        destination = self.make_destination()
+        destination.fg_api.user = SimpleNamespace(
+            get=Mock(side_effect=NotFoundError("not found"))
+        )
+
+        result = destination.forgejo_user_exists("alice")
+
+        self.assertFalse(result)
+        destination.fg_api.user.get.assert_called_once_with("alice")
+
+    def test_get_forgejo_user_returns_matching_user(self):
+        destination = self.make_destination()
+        user = SimpleNamespace(username="alice")
+        destination.fg_api.user = SimpleNamespace(
+            get=Mock(return_value=user)
+        )
+
+        result = destination.get_forgejo_user("alice")
+
+        self.assertIs(result, user)
+        destination.fg_api.user.get.assert_called_once_with("alice")
+
+    def test_get_forgejo_user_returns_none_when_not_found(self):
+        destination = self.make_destination()
+        destination.fg_api.user = SimpleNamespace(
+            get=Mock(side_effect=NotFoundError("not found"))
+        )
+
+        result = destination.get_forgejo_user("alice")
+
+        self.assertIsNone(result)
+        destination.fg_api.user.get.assert_called_once_with("alice")
+
     def test_add_public_key_calls_admin_api(self):
         destination = self.make_destination()
         destination.fg_api.admin = SimpleNamespace(
