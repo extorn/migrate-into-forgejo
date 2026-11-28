@@ -288,6 +288,70 @@ class ForgejoDestinationOperationTests(unittest.TestCase):
         self.assertTrue(result)
         destination.fg_api.repository.repo_edit.assert_not_called()
 
+    def test_archive_updates_unarchived_repository(self):
+        destination = self.make_destination()
+        destination.fg_api.repository = SimpleNamespace(
+            repo_get=Mock(return_value=SimpleNamespace(archived=False)),
+            repo_edit=Mock(),
+        )
+        owner = CanonicalRepoOwner(username="group", id=1)
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+
+        result = destination.forgejo_archive_repo(owner, repo)
+
+        self.assertTrue(result)
+        destination.fg_api.repository.repo_edit.assert_called_once_with(
+            owner="group",
+            repo="repo",
+            archived=True,
+        )
+
+    def test_archive_returns_false_when_update_fails(self):
+        destination = self.make_destination()
+        destination.fg_api.repository = SimpleNamespace(
+            repo_get=Mock(return_value=SimpleNamespace(archived=False)),
+            repo_edit=Mock(
+                side_effect=requests.RequestException("request failed")
+            ),
+        )
+        owner = CanonicalRepoOwner(username="group", id=1)
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+
+        result = destination.forgejo_archive_repo(owner, repo)
+
+        self.assertFalse(result)
+        destination.fg_api.repository.repo_edit.assert_called_once_with(
+            owner="group",
+            repo="repo",
+            archived=True,
+        )
+
     def test_repo_exists_uses_safe_name_and_owner(self):
         destination = self.make_destination()
         destination.fg_api.repository = SimpleNamespace(
