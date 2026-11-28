@@ -78,6 +78,7 @@ class GitLabMigrationSource(MigrationSource):
             lambda gl_api, page, limit: gl_api.projects.list(
                 page=page,
                 per_page=limit,
+                membership=not self._is_gitlab_admin(),
             )
         )
 
@@ -163,6 +164,46 @@ class GitLabMigrationSource(MigrationSource):
 
 
     def _iter_all_users(self) -> Iterator[gitlab.v4.objects.User]:
+        if not self._is_gitlab_admin():
+            fg_print.warning(
+                "The GitLab token is not an administrator: users will be collected only "
+                "from projects and groups accessible to this token. Other instance users "
+                "will be ignored."
+            )
+            member_ids: dict[int, str] = {}
+
+            for project in self._iter_all_projects():
+                try:
+                    for member in self._iter_all_members_of_project(project):
+                        member_ids.setdefault(member.id, member.username)
+                except IterativeFetchError:
+                    fg_print.warning(
+                        f"Failed to collect users from project "
+                        f"{project.path_with_namespace}; continuing."
+                    )
+
+            for group in self._iter_all_groups():
+                try:
+                    for member in self._iter_all_members_of_group(group):
+                        member_ids.setdefault(member.id, member.username)
+                except IterativeFetchError:
+                    fg_print.warning(
+                        f"Failed to collect users from group {group.full_path}; continuing."
+                    )
+
+            fg_print.info(
+                f"Found {len(member_ids)} distinct users in accessible GitLab "
+                "projects and groups."
+            )
+            for user_id, username in member_ids.items():
+                try:
+                    yield self.gitlab_api.users.get(user_id)
+                except gitlab.GitlabError as e:
+                    fg_print.warning(
+                        f"Failed to load GitLab user {username} (ID {user_id}); ignoring: {e}"
+                    )
+            return
+
         paginator = GitLabApiPaginator(gl_api=self.gitlab_api, page_size=self.gitlab_config.API_MAX_PAGE_SIZE, items_type="Users")
         return paginator.iterate(fetch_page_from_api=
             lambda gl_api, page, limit: gl_api.users.list(
@@ -170,6 +211,10 @@ class GitLabMigrationSource(MigrationSource):
                 per_page=limit,
             )
         )
+
+
+    def _is_gitlab_admin(self) -> bool:
+        return bool(getattr(self.gitlab_api.user, "is_admin", False))
 
 
     def _iter_all_gpg_keys_of_user(self,
@@ -498,7 +543,37 @@ class GitLabMigrationSource(MigrationSource):
         repo_accessors_members += self._list_repository_accessors_direct(project=project,
                                                                          repository=repo)
 
+        repo_accessors_members[:] = self._deduplicate_repository_accessors(
+            repo_accessors_members
+        )
         return repo_accessors
+
+
+    @staticmethod
+    def _deduplicate_repository_accessors(
+        members: list[CanonicalRepoMembership],
+    ) -> list[CanonicalRepoMembership]:
+        deduplicated: dict[str, CanonicalRepoMembership] = {}
+        for membership in members:
+            existing = deduplicated.get(membership.username)
+            if existing is None:
+                deduplicated[membership.username] = membership
+                continue
+
+            try:
+                incoming_level = int(membership.access_level)
+                existing_level = int(existing.access_level)
+            except (TypeError, ValueError):
+                continue
+
+            if incoming_level > existing_level:
+                deduplicated[membership.username] = membership
+            elif (incoming_level == existing_level
+                  and membership.hierarchy is None
+                  and existing.hierarchy is not None):
+                deduplicated[membership.username] = membership
+
+        return list(deduplicated.values())
 
 
 
