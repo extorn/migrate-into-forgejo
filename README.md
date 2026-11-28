@@ -142,9 +142,21 @@ gitlab_admin_pass = <your-gitlab-password>
 # Seconds before a GitLab API request times out
 #gitlab_api_request_timeout=60
 
+[github]
+
+# GitHub.com or GitHub Enterprise Server URL
+#github_url=https://github.com
+# GitHub personal access token
+#github_token=<your-github-token>
+# Max records to retrieve in a single API call
+#github_api_max_page_size=100
+# Seconds before a GitHub API request times out
+#github_api_request_timeout=60
+
 [migrate]
 
 ### Instance source
+# source=gitlab or source=github
 source=gitlab
 
 ### If True, Add a Forgejo team for every possible gitlab group member access level

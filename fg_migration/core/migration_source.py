@@ -6,10 +6,20 @@ from enum import StrEnum
 
 
 from fg_migration.adapters.gitlab_types import GitLabApiBuilder
-from fg_migration.core.config_types import GitLabConfig, GitLabMigrationConfig, MigrationConfig
+from fg_migration.core.config_types import (
+    GitHubConfig,
+    GitLabConfig,
+    GitLabMigrationConfig,
+    MigrationConfig,
+)
 from fg_migration.core.json_cache import JsonCache
 from fg_migration.core.migration_source_type import MigrationSource
 from fg_migration.adapters.source_gitlab import GitLabMigrationSource
+from fg_migration.adapters.source_github import (
+    GitHubApi,
+    GitHubError,
+    GitHubMigrationSource,
+)
 
 
 
@@ -19,6 +29,7 @@ class SourceFactory:
     class SourceType(StrEnum):
         """List of valid source types and config value"""
         GITLAB = "gitlab"
+        GITHUB = "github"
 
     @staticmethod
     def build_gitlab_source(
@@ -56,8 +67,43 @@ class SourceFactory:
                                     cache=cache,
                                     refresh_cache=refresh_cache)
 
+
+    @staticmethod
+    def build_github_source(
+        config: configparser.RawConfigParser,
+        cache_dir: str | None = None,
+        refresh_cache: bool = False,
+        cache_hours: float = 24,
+    ) -> MigrationSource:
+        github_config = GitHubConfig.from_config(config=config)
+        api = GitHubApi(github_config)
+        try:
+            api.connect()
+        except GitHubError as e:
+            raise ConnectionError(str(e)) from e
+
+        cache = None
+        if cache_dir is not None:
+            identity = hashlib.sha256(
+                f"{github_config.GITHUB_URL}|{github_config.GITHUB_TOKEN}".encode()
+            ).hexdigest()
+            cache = JsonCache(
+                cache_dir=cache_dir,
+                identity=identity,
+                max_age_hours=cache_hours,
+                refresh=refresh_cache,
+            )
+        return GitHubMigrationSource(
+            api=api,
+            config=github_config,
+            cache=cache,
+            refresh_cache=refresh_cache,
+        )
+
+
     SOURCE_BUILDERS = {
         SourceType.GITLAB: build_gitlab_source,
+        SourceType.GITHUB: build_github_source,
     }
 
     @staticmethod

@@ -231,7 +231,10 @@ class AttachmentMigrator:
         if replacements:
             body = self.link_pattern.sub(
                 lambda match: replacements.get(
-                    (match.group("secret"), match.group("filename")),
+                    (
+                        match.group("secret"),
+                        match.groupdict().get("filename") or "attachment",
+                    ),
                     match.group(0),
                 ),
                 item.body,
@@ -330,7 +333,10 @@ class AttachmentMigrator:
     def _links(self, body: str):
         return list(
             dict.fromkeys(
-                (match.group("secret"), match.group("filename"))
+                (
+                    match.group("secret"),
+                    match.groupdict().get("filename") or "attachment",
+                )
                 for match in self.link_pattern.finditer(body)
             )
         )

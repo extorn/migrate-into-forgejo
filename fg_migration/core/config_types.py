@@ -138,6 +138,41 @@ class GitLabConfig:
 
 
 @dataclass(frozen=True)
+class GitHubConfig:
+    """Config specific to connection to GitHub."""
+    GITHUB_URL: str
+    GITHUB_API_URL: str
+    GITHUB_TOKEN: str
+    API_MAX_PAGE_SIZE: int
+    REQUEST_TIMEOUT: int
+
+    @classmethod
+    def from_config(
+        cls, config: configparser.RawConfigParser, section: str = "github"
+    ):
+        website_url = config.get(section, "github_url")
+        if website_url.rstrip("/") in (
+            "https://github.com",
+            "https://www.github.com",
+        ):
+            api_url = "https://api.github.com"
+        else:
+            api_url = f"{website_url.rstrip('/')}/api/v3"
+        return cls(
+            GITHUB_URL=website_url.rstrip("/"),
+            GITHUB_API_URL=api_url,
+            GITHUB_TOKEN=config.get(section, "github_token"),
+            API_MAX_PAGE_SIZE=config.getint(
+                section, "github_api_max_page_size", fallback=100
+            ),
+            REQUEST_TIMEOUT=config.getint(
+                section, "github_api_request_timeout", fallback=60
+            ),
+        )
+
+
+
+@dataclass(frozen=True)
 class GitLabMigrationConfig:
     """Options specific to migration from GitLab to Forgejo
        (tend to influence the access mappings mostly)"""
