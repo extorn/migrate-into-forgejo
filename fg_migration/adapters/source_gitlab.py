@@ -334,7 +334,12 @@ class GitLabMigrationSource(MigrationSource):
             return None
         parts = urlsplit(avatar_url)
         query = dict(parse_qsl(parts.query))
-        query.update({"s": "512", "d": "404"})
+        if (parts.hostname or "").endswith("gravatar.com"):
+            query.pop("size", None)
+            query.update({"s": "512", "d": "404"})
+        else:
+            for size_param in ("width", "size", "s"):
+                query.pop(size_param, None)
         return parts._replace(query=urlencode(query)).geturl()
 
 
@@ -347,15 +352,23 @@ class GitLabMigrationSource(MigrationSource):
                 f"{self.gitlab_config.GITLAB_URL.rstrip('/')}/",
                 url,
             )
+        timeout = getattr(self.gitlab_config, "REQUEST_TIMEOUT", 60)
         try:
-            response = self.gitlab_api.session.get(
-                url,
-                timeout=getattr(
-                    self.gitlab_config,
-                    "REQUEST_TIMEOUT",
-                    60,
-                ),
-            )
+            if (
+                urlsplit(url).hostname
+                == urlsplit(self.gitlab_config.GITLAB_URL).hostname
+            ):
+                headers = {}
+                token = getattr(self.gitlab_config, "GITLAB_TOKEN", None)
+                if token:
+                    headers["PRIVATE-TOKEN"] = token
+                response = self.gitlab_api.session.get(
+                    url,
+                    timeout=timeout,
+                    headers=headers,
+                )
+            else:
+                response = requests.get(url, timeout=timeout)
             content_type = response.headers.get("Content-Type", "")
             if (
                 response.status_code != 404

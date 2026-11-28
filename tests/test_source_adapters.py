@@ -376,37 +376,51 @@ class GitHubSourceBehaviorTests(unittest.TestCase):
         source.config = SimpleNamespace(
             REQUEST_TIMEOUT=60,
         )
-        source.api = SimpleNamespace(
-            session=SimpleNamespace(
-                get=Mock(return_value=SimpleNamespace(
-                    ok=True,
-                    headers={"Content-Type": "text/html"},
-                    content=b"<html>",
-                ))
-            )
-        )
-        repo = CanonicalRepo(
-            is_individual=False,
-            username="repo",
-            name="repo",
-            description="",
-            owner_name="group",
-            clone_url="",
-            is_private=True,
-            auth_password=None,
-            auth_username=None,
-            auth_token=None,
-            source_system="GitHub",
-            source_id="1",
+        response = SimpleNamespace(
+            ok=True,
+            status_code=200,
+            headers={"Content-Type": "text/html"},
+            content=b"<html>",
         )
 
-        result = source.download_upload(
-            repo,
-            "https://github.com/user-attachments/assets/abc",
-            "image.png",
-        )
+        with patch(
+            "fg_migration.adapters.source_github.requests.get",
+            return_value=response,
+        ) as get:
+            result = source.download_avatar(
+                "https://avatars.githubusercontent.com/u/1?v=4"
+            )
 
         self.assertIsNone(result)
+        self.assertEqual(
+            get.call_args.args[0],
+            "https://avatars.githubusercontent.com/u/1?v=4&s=512&d=404",
+        )
+        self.assertEqual(get.call_args.kwargs, {"timeout": 60})
+
+    def test_github_avatar_download_uses_full_size_image(self):
+        source = object.__new__(GitHubMigrationSource)
+        source.config = SimpleNamespace(REQUEST_TIMEOUT=30)
+        response = SimpleNamespace(
+            ok=True,
+            status_code=200,
+            headers={"Content-Type": "image/png"},
+            content=b"avatar",
+        )
+
+        with patch(
+            "fg_migration.adapters.source_github.requests.get",
+            return_value=response,
+        ) as get:
+            result = source.download_avatar(
+                "https://avatars.githubusercontent.com/u/1?s=80&d=identicon"
+            )
+
+        self.assertEqual(result, b"avatar")
+        self.assertEqual(
+            get.call_args.args[0],
+            "https://avatars.githubusercontent.com/u/1?s=512&d=404",
+        )
 
 
 class GitLabSourceBehaviorTests(unittest.TestCase):
@@ -457,6 +471,75 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
         )
 
         self.assertIsNone(result)
+
+    def test_private_gitlab_avatar_download_sends_token(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_config = SimpleNamespace(
+            GITLAB_URL="https://gitlab.example.com",
+            GITLAB_TOKEN="private-token",
+            REQUEST_TIMEOUT=45,
+        )
+        source.gitlab_api = SimpleNamespace(
+            session=SimpleNamespace(
+                get=Mock(return_value=SimpleNamespace(
+                    status_code=200,
+                    ok=True,
+                    headers={"Content-Type": "image/png"},
+                    content=b"avatar",
+                ))
+            )
+        )
+
+        result = source.download_avatar(
+            "https://gitlab.example.com/avatar.png?width=32&size=64&s=80&v=1"
+        )
+
+        self.assertEqual(result, b"avatar")
+        source.gitlab_api.session.get.assert_called_once_with(
+            "https://gitlab.example.com/avatar.png?v=1",
+            timeout=45,
+            headers={"PRIVATE-TOKEN": "private-token"},
+        )
+
+    def test_gravatar_requests_full_size_without_placeholder(self):
+        url = GitLabMigrationSource._avatar_download_url(
+            "https://www.gravatar.com/avatar/hash?size=80&d=identicon"
+        )
+
+        self.assertEqual(
+            url,
+            "https://www.gravatar.com/avatar/hash?d=404&s=512",
+        )
+
+    def test_external_gitlab_avatar_uses_unauthenticated_request(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_config = SimpleNamespace(
+            GITLAB_URL="https://gitlab.example.com",
+            GITLAB_TOKEN="private-token",
+            REQUEST_TIMEOUT=45,
+        )
+        source.gitlab_api = SimpleNamespace(session=SimpleNamespace(get=Mock()))
+        response = SimpleNamespace(
+            status_code=200,
+            ok=True,
+            headers={"Content-Type": "image/png"},
+            content=b"avatar",
+        )
+
+        with patch(
+            "fg_migration.adapters.source_gitlab.requests.get",
+            return_value=response,
+        ) as get:
+            result = source.download_avatar(
+                "https://www.gravatar.com/avatar/hash?size=80"
+            )
+
+        self.assertEqual(result, b"avatar")
+        get.assert_called_once_with(
+            "https://www.gravatar.com/avatar/hash?s=512&d=404",
+            timeout=45,
+        )
+        source.gitlab_api.session.get.assert_not_called()
 
     def test_cached_gitlab_user_prevents_user_reload(self):
         source = object.__new__(GitLabMigrationSource)
@@ -568,13 +651,12 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
             )
         )
 
-    def test_avatar_url_requests_fixed_size_and_missing_404(self):
+    def test_gitlab_avatar_url_removes_thumbnail_parameters(self):
         url = GitLabMigrationSource._avatar_download_url(
-            "https://gitlab.example.com/avatar.png?width=32"
+            "https://gitlab.example.com/avatar.png?width=32&size=64&s=80&v=1"
         )
 
-        self.assertIn("s=512", url)
-        self.assertIn("d=404", url)
+        self.assertEqual(url, "https://gitlab.example.com/avatar.png?v=1")
 
 
 if __name__ == "__main__":

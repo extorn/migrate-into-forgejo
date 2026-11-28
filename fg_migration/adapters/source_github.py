@@ -2,7 +2,7 @@
 import re
 import time
 from typing import Iterator
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import requests
 
@@ -528,9 +528,13 @@ class GitHubMigrationSource(MigrationSource):
 
 
     def download_avatar(self, avatar_url: str) -> bytes | None:
+        parts = urlsplit(avatar_url)
+        query = dict(parse_qsl(parts.query))
+        query.update({"s": "512", "d": "404"})
+        url = parts._replace(query=urlencode(query)).geturl()
         try:
-            response = self.api.session.get(
-                avatar_url,
+            response = requests.get(
+                url,
                 timeout=self.config.REQUEST_TIMEOUT,
             )
             if response.ok:
@@ -539,11 +543,11 @@ class GitHubMigrationSource(MigrationSource):
                     return response.content
             if response.status_code != 404:
                 fg_print.warning(
-                    f"Failed to download GitHub avatar {avatar_url}: "
+                    f"Failed to download GitHub avatar {url}: "
                     f"HTTP {response.status_code}"
                 )
         except requests.RequestException as e:
             fg_print.warning(
-                f"Failed to download GitHub avatar {avatar_url}: {e}"
+                f"Failed to download GitHub avatar {url}: {e}"
             )
         return None

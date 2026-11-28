@@ -187,6 +187,8 @@ GitLab users use a public email or admin-visible email when available; otherwise
 placeholder address is retained. Private avatars and uploads are downloaded through
 the authenticated GitLab session, while 404 responses and sign-in HTML are treated as
 unavailable files rather than valid downloads.
+GitLab-hosted avatars are requested without thumbnail-size parameters; Gravatar and
+GitHub avatar requests use 512px images and avoid generated placeholder avatars.
 
 [migrate]
 
