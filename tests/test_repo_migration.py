@@ -1,9 +1,10 @@
 import configparser
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import httpx
+from requests import RequestException
 
 from fg_migration.adapters.destination_forgejo import (
     ForgejoDestination,
@@ -58,6 +59,91 @@ class RepoMigrationTests(unittest.TestCase):
             kwargs["request_options"]["timeout_in_seconds"],
             3600,
         )
+
+    def test_repository_migration_sends_source_and_target_details(self):
+        destination = object.__new__(ForgejoDestination)
+        destination.forgejo_config = SimpleNamespace(REPO_MIGRATE_TIMEOUT=900)
+        migrated_repo = SimpleNamespace(name="repo")
+        repo_migrate = Mock(return_value=migrated_repo)
+        destination.fg_api = SimpleNamespace(
+            repository=SimpleNamespace(repo_migrate=repo_migrate)
+        )
+        source_repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="source description",
+            owner_name="group",
+            clone_url="https://github.example/group/repo.git",
+            is_private=True,
+            auth_password="password",
+            auth_username="git",
+            auth_token="token",
+            source_system="GitHub",
+            source_id="1",
+        )
+        owner = CanonicalRepoOwner(username="forgejo-group", id=42)
+
+        result = destination.repo_migrate(
+            source_repo=source_repo,
+            forgejo_owner=owner,
+            issues=False,
+            mirror=False,
+            service="github",
+        )
+
+        self.assertIs(result, migrated_repo)
+        kwargs = repo_migrate.call_args.kwargs
+        self.assertEqual(kwargs["clone_addr"], source_repo.clone_url)
+        self.assertEqual(kwargs["repo_name"], "repo")
+        self.assertEqual(kwargs["auth_username"], "git")
+        self.assertEqual(kwargs["auth_password"], "password")
+        self.assertEqual(kwargs["auth_token"], "token")
+        self.assertEqual(kwargs["description"], "source description")
+        self.assertTrue(kwargs["private"])
+        self.assertFalse(kwargs["issues"])
+        self.assertFalse(kwargs["mirror"])
+        self.assertEqual(kwargs["repo_owner"], "forgejo-group")
+        self.assertEqual(kwargs["uid"], 42)
+        self.assertEqual(kwargs["service"], "github")
+        self.assertEqual(
+            kwargs["request_options"]["timeout_in_seconds"],
+            900,
+        )
+
+    def test_repository_migration_api_failure_returns_none(self):
+        destination = object.__new__(ForgejoDestination)
+        destination.forgejo_config = SimpleNamespace(REPO_MIGRATE_TIMEOUT=900)
+        destination.fg_api = SimpleNamespace(
+            repository=SimpleNamespace(
+                repo_migrate=Mock(side_effect=RequestException("unavailable"))
+            )
+        )
+        source_repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+
+        with patch(
+            "fg_migration.adapters.destination_forgejo.fg_print.error"
+        ) as error:
+            result = destination.repo_migrate(
+                source_repo=source_repo,
+                forgejo_owner=CanonicalRepoOwner(username="group", id=42),
+            )
+
+        self.assertIsNone(result)
+        error.assert_called_once()
 
     def test_migrator_passes_source_specific_service(self):
         migrator = object.__new__(Migrator)
