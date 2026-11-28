@@ -7,6 +7,19 @@ import sys
 import time
 import types
 import typing
+from enum import Enum
+
+from fg_migration.core import canonical_types
+from fg_migration.core.canonical_types import CanonicalRepo
+
+
+CACHE_FORMAT_VERSION = 2
+SECRET_FIELDS = frozenset({
+    "auth_password",
+    "auth_username",
+    "auth_token",
+    "password",
+})
 
 
 class JsonCache:
@@ -16,11 +29,13 @@ class JsonCache:
         identity: str,
         max_age_hours: float = 24,
         refresh: bool = False,
+        secrets: dict | None = None,
     ):
         self.cache_dir = cache_dir
         self.identity = identity
         self.max_age_seconds = max_age_hours * 3600
         self.refresh = refresh
+        self.secrets = secrets or {}
         os.makedirs(cache_dir, exist_ok=True)
 
     def path(self, key: str) -> str:
@@ -38,8 +53,11 @@ class JsonCache:
                 payload = json.load(handle)
             if payload.get("identity") != self.identity:
                 return None
-            if time.time() - payload["saved_at"] > self.max_age_seconds:
+            saved_at = payload.get("saved_at", payload.get("created", 0))
+            if time.time() - saved_at > self.max_age_seconds:
                 return None
+            if payload.get("version", 1) >= CACHE_FORMAT_VERSION:
+                return self._decode(payload["data"])
             return payload["value"]
         except (OSError, json.JSONDecodeError, KeyError, TypeError):
             return None
@@ -47,9 +65,10 @@ class JsonCache:
     def put(self, key: str, value) -> None:
         path = self.path(key)
         payload = {
+            "version": CACHE_FORMAT_VERSION,
             "identity": self.identity,
             "saved_at": time.time(),
-            "value": dataclass_to_dict(value),
+            "data": self._encode(value),
         }
         temporary = f"{path}.tmp"
         try:
@@ -66,6 +85,73 @@ class JsonCache:
             os.remove(path)
 
 
+    def _encode(self, value):
+        if dataclasses.is_dataclass(value) and not isinstance(value, type):
+            encoded = {"__type__": type(value).__qualname__}
+            for field in dataclasses.fields(value):
+                if field.name in SECRET_FIELDS:
+                    encoded[field.name] = None
+                else:
+                    encoded[field.name] = self._encode(
+                        getattr(value, field.name)
+                    )
+            return encoded
+        if isinstance(value, Enum):
+            return {
+                "__enum__": type(value).__qualname__,
+                "value": value.value,
+            }
+        if isinstance(value, (set, frozenset)):
+            return {
+                "__set__": [self._encode(item) for item in value]
+            }
+        if isinstance(value, (list, tuple)):
+            return [self._encode(item) for item in value]
+        if isinstance(value, dict):
+            return {
+                key: self._encode(item)
+                for key, item in value.items()
+            }
+        return value
+
+
+    def _decode(self, value):
+        if isinstance(value, list):
+            return [self._decode(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        if "__enum__" in value:
+            enum_type = self._resolve_type(value["__enum__"])
+            return enum_type(value["value"])
+        if "__set__" in value:
+            return {
+                self._decode(item)
+                for item in value["__set__"]
+            }
+        if "__type__" in value:
+            cls = self._resolve_type(value["__type__"])
+            fields = {
+                key: self._decode(item)
+                for key, item in value.items()
+                if key != "__type__"
+            }
+            if cls is CanonicalRepo:
+                fields.update(self.secrets)
+            return cls(**fields)
+        return {
+            key: self._decode(item)
+            for key, item in value.items()
+        }
+
+
+    @staticmethod
+    def _resolve_type(qualname: str) -> type:
+        resolved = canonical_types
+        for part in qualname.split("."):
+            resolved = getattr(resolved, part)
+        return resolved
+
+
 def dataclass_to_dict(value):
     if dataclasses.is_dataclass(value):
         return dataclasses.asdict(value)
@@ -79,6 +165,8 @@ def dataclass_to_dict(value):
 def dataclass_from_dict(value, cls):
     if value is None:
         return None
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return value
     if dataclasses.is_dataclass(cls):
         try:
             resolved_types = typing.get_type_hints(

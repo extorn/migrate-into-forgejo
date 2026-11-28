@@ -58,6 +58,11 @@ class SourceFactory:
                 identity=identity,
                 max_age_hours=cache_hours,
                 refresh=refresh_cache,
+                secrets={
+                    "auth_password": gitlab_config.GITLAB_ADMIN_PASS,
+                    "auth_username": gitlab_config.GITLAB_ADMIN_USER,
+                    "auth_token": gitlab_config.GITLAB_TOKEN,
+                },
             )
 
         return GitLabMigrationSource(
@@ -92,6 +97,11 @@ class SourceFactory:
                 identity=identity,
                 max_age_hours=cache_hours,
                 refresh=refresh_cache,
+                secrets={
+                    "auth_password": None,
+                    "auth_username": None,
+                    "auth_token": github_config.GITHUB_TOKEN,
+                },
             )
         return GitHubMigrationSource(
             api=api,

@@ -229,6 +229,8 @@ source=gitlab
 Source listings and individual repositories, organizations, and users are cached as
 they are read. An interrupted run can reuse completed items instead of fetching them
 again. Use `--refresh-cache` to ignore source cache entries.
+Cache entries are versioned JSON files. Passwords and API tokens are never written into
+the cache; they are restored from `.migrate.ini` on each run.
 
 ### Resume interrupted users, organizations, and repository steps automatically
 #enable_checkpoints=True
