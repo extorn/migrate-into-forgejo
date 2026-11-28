@@ -13,6 +13,78 @@ from fg_migration.core.canonical_types import CanonicalRepo
 
 
 class GitHubApiTests(unittest.TestCase):
+    def test_server_error_is_retried_three_times(self):
+        api = object.__new__(GitHubApi)
+        api.config = SimpleNamespace(
+            GITHUB_API_URL="https://api.github.com",
+            REQUEST_TIMEOUT=60,
+        )
+        response = SimpleNamespace(
+            status_code=503,
+            ok=False,
+            content=b"",
+            reason="Unavailable",
+            text="",
+            headers={},
+            json=Mock(
+                return_value={"message": "service unavailable"}
+            ),
+        )
+        api.session = SimpleNamespace(
+            get=Mock(return_value=response)
+        )
+
+        with patch(
+            "fg_migration.adapters.source_github.time.sleep"
+        ):
+            with self.assertRaises(GitHubError) as caught:
+                api.get("/user")
+
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertEqual(api.session.get.call_count, 3)
+
+    def test_permission_error_is_not_treated_as_rate_limit(self):
+        api = object.__new__(GitHubApi)
+        response = SimpleNamespace(
+            status_code=403,
+            headers={"X-RateLimit-Remaining": "10"},
+            text="Resource not accessible",
+        )
+
+        self.assertFalse(api._is_rate_limited(response))
+
+    def test_secondary_rate_limit_is_detected(self):
+        api = object.__new__(GitHubApi)
+        response = SimpleNamespace(
+            status_code=403,
+            headers={},
+            text="You have exceeded a secondary rate limit",
+        )
+
+        self.assertTrue(api._is_rate_limited(response))
+
+    def test_client_error_is_not_retried(self):
+        api = object.__new__(GitHubApi)
+        api.config = SimpleNamespace(
+            GITHUB_API_URL="https://api.github.com",
+            REQUEST_TIMEOUT=60,
+        )
+        response = SimpleNamespace(
+            status_code=404,
+            ok=False,
+            content=b"",
+            reason="Not Found",
+            text="",
+            headers={},
+            json=Mock(return_value={"message": "Not Found"}),
+        )
+        api.session = SimpleNamespace(get=Mock(return_value=response))
+
+        with self.assertRaises(GitHubError) as caught:
+            api.get("/missing")
+
+        self.assertEqual(caught.exception.status_code, 404)
+        api.session.get.assert_called_once()
     def test_enterprise_api_url(self):
         config = configparser.RawConfigParser()
         config.add_section("github")

@@ -173,6 +173,10 @@ gitlab_admin_pass = <your-gitlab-password>
 # Seconds before a GitHub API request times out
 #github_api_request_timeout=60
 
+GitHub requests automatically retry timeouts and server errors. Primary or secondary
+rate limits are reported and the migration waits for `Retry-After`, `X-RateLimit-Reset`,
+or a short default delay before retrying.
+
 [migrate]
 
 ### Instance source

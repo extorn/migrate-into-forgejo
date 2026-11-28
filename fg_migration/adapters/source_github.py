@@ -25,7 +25,9 @@ from fg_migration.utils import fg_print
 
 
 class GitHubError(Exception):
-    pass
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class GitHubApi:
@@ -57,22 +59,66 @@ class GitHubApi:
                     params=params,
                     timeout=self.config.REQUEST_TIMEOUT,
                 )
-                if response.status_code in (403, 429):
+                if response.status_code in (403, 429) and self._is_rate_limited(response):
                     wait = self._wait_seconds(response)
-                    fg_print.warning(
-                        f"GitHub rate limit reached; waiting {wait}s"
+                    if wait is not None:
+                        fg_print.warning(
+                            f"GitHub rate limit reached ({urlsplit(url).path}), "
+                            f"waiting {wait}s before retrying"
+                        )
+                        time.sleep(wait)
+                        continue
+
+                if 500 <= response.status_code < 600:
+                    if attempt < 2:
+                        time.sleep(2 ** attempt)
+                        continue
+
+                if not response.ok:
+                    message = self._message(response)
+                    raise GitHubError(
+                        message,
+                        status_code=response.status_code,
                     )
-                    time.sleep(wait)
-                    continue
-                response.raise_for_status()
+
+                if not response.content:
+                    return {}
                 return response.json()
             except (requests.Timeout, requests.ConnectionError):
                 if attempt == 2:
                     raise GitHubError("GitHub request timed out")
                 time.sleep(2 ** attempt)
             except requests.RequestException as e:
-                raise GitHubError(str(e)) from e
+                raise GitHubError(
+                    str(e),
+                    status_code=getattr(e.response, "status_code", None)
+                    if getattr(e, "response", None) is not None
+                    else None,
+                ) from e
         raise GitHubError("GitHub request failed")
+
+    @staticmethod
+    def _is_rate_limited(response: requests.Response) -> bool:
+        if "Retry-After" in response.headers:
+            return True
+        if response.headers.get("X-RateLimit-Remaining") == "0":
+            return True
+        try:
+            return "secondary rate limit" in response.text.lower()
+        except (AttributeError, UnicodeDecodeError):
+            return False
+
+    @staticmethod
+    def _message(response: requests.Response) -> str:
+        try:
+            body = response.json()
+            if isinstance(body, dict):
+                message = body.get("message")
+                if message:
+                    return f"HTTP {response.status_code}: {message}"
+        except (ValueError, requests.RequestException):
+            pass
+        return f"HTTP {response.status_code}: {response.reason or 'GitHub API error'}"
 
     def paginate(self, path: str, params=None) -> Iterator[dict]:
         params = dict(params or {})
