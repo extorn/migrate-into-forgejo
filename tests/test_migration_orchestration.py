@@ -531,6 +531,124 @@ class StrategyHelperTests(unittest.TestCase):
 
         destination.forgejo_add_user_to_organization_team.assert_called_once()
 
+    def test_import_teams_reuses_exact_team_and_creates_other_access_levels(self):
+        source = SimpleNamespace()
+        organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="engineering",
+            full_name="Engineering",
+            description="",
+            memberships=[
+                CanonicalOrganizationMembership(
+                    org_username="engineering",
+                    username="alice",
+                    access_level="30",
+                ),
+                CanonicalOrganizationMembership(
+                    org_username="engineering",
+                    username="bob",
+                    access_level="30",
+                ),
+                CanonicalOrganizationMembership(
+                    org_username="engineering",
+                    username="carol",
+                    access_level="40",
+                ),
+            ],
+        )
+        existing_team = SimpleNamespace(id=1, name="developers")
+        created_team = SimpleNamespace(id=2, name="maintainers")
+        destination = SimpleNamespace(
+            iter_forgejo_teams=Mock(return_value=[existing_team]),
+            iter_forgejo_team_members=Mock(return_value=[
+                SimpleNamespace(login="alice"),
+                SimpleNamespace(login="bob"),
+            ]),
+            forgejo_add_organization_team=Mock(return_value=created_team),
+            forgejo_add_user_to_organization_team=Mock(return_value=True),
+            get_default_team_definitions=Mock(),
+        )
+        strategy = object.__new__(AccessLevelAccessMappingStrategy)
+        strategy.migration_dest = destination
+        strategy.migration_config = SimpleNamespace(
+            IS_FUZZY_TEAMS_ALLOWED=False,
+            ADD_EMPTY_TEAMS_TO_ORGANIZATIONS=False,
+        )
+
+        def make_team_definition(name, role_name, permission):
+            return ForgejoTeamDefinition(
+                name=name,
+                description="",
+                permissions=ForgejoRolePermissionDefinition(
+                    role=ForgejoRepositoryRole(role_name),
+                    permission=permission,
+                ),
+                allow_empty=False,
+            )
+
+        team_definitions = {
+            "30": make_team_definition(
+                "developers", "DEVELOPER", ForgejoPermission.WRITE
+            ),
+            "40": make_team_definition(
+                "maintainers", "MAINTAINER", ForgejoPermission.ADMIN
+            ),
+        }
+        strategy._get_forgejo_team_definition = Mock(
+            side_effect=lambda migration_source, source_access_level, fuzzy:
+                team_definitions[source_access_level]
+        )
+
+        strategy.import_teams(source, organization)
+
+        destination.forgejo_add_organization_team.assert_called_once_with(
+            org_name="engineering",
+            definition=team_definitions["40"],
+        )
+        destination.forgejo_add_user_to_organization_team.assert_called_once_with(
+            organization_name="engineering",
+            username="carol",
+            team=created_team,
+        )
+        destination.get_default_team_definitions.assert_not_called()
+
+    def test_import_teams_only_adds_allowed_unconfigured_empty_teams(self):
+        source = SimpleNamespace()
+        organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="engineering",
+            full_name="Engineering",
+            description="",
+        )
+        existing_team = SimpleNamespace(name="present")
+        allowed_team = SimpleNamespace(name="auditors", allow_empty=True)
+        disallowed_team = SimpleNamespace(name="no-empty", allow_empty=False)
+        already_present_team = SimpleNamespace(name="present", allow_empty=True)
+        destination = SimpleNamespace(
+            iter_forgejo_teams=Mock(return_value=[existing_team]),
+            get_default_team_definitions=Mock(return_value=[
+                allowed_team,
+                disallowed_team,
+                already_present_team,
+            ]),
+        )
+        strategy = object.__new__(AccessLevelAccessMappingStrategy)
+        strategy.migration_dest = destination
+        strategy.migration_config = SimpleNamespace(
+            IS_FUZZY_TEAMS_ALLOWED=False,
+            ADD_EMPTY_TEAMS_TO_ORGANIZATIONS=True,
+        )
+        strategy._safely_add_new_team = Mock()
+
+        strategy.import_teams(source, organization)
+
+        strategy._safely_add_new_team.assert_called_once_with(
+            organization=organization,
+            team_definition=allowed_team,
+        )
+
     def test_migration_user_is_removed_only_without_owner_access(self):
         strategy, source, destination, _role = self.make_strategy()
         destination.get_active_user = Mock(
