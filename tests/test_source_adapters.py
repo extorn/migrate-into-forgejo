@@ -889,6 +889,72 @@ class GitLabSourceBehaviorTests(unittest.TestCase):
         self.assertEqual(organizations.members, [])
         source._item_put.assert_not_called()
 
+    def test_organization_listing_builds_and_caches_groups(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.source_system = "GitLab"
+        source.gitlab_migration_config = SimpleNamespace(
+            IGNORE_GITLAB_SYSTEM_USERS=False
+        )
+        group = SimpleNamespace(
+            id=1,
+            name="Engineering",
+            path="engineering",
+            full_name="Engineering",
+            description="Engineering group",
+        )
+        source._iter_all_groups = Mock(return_value=[group])
+        source._item_get = Mock(return_value=None)
+        source._item_put = Mock()
+        source._iter_all_members_of_group = Mock(return_value=[
+            SimpleNamespace(username="alice", access_level=40)
+        ])
+        source._is_ignore_gitlab_user = Mock(return_value=False)
+
+        organizations = source._list_organizations_uncached()
+
+        self.assertEqual(organizations.source_type, "Groups")
+        self.assertEqual(len(organizations.members), 1)
+        organization = organizations.members[0]
+        self.assertEqual(organization.username, "engineering")
+        self.assertEqual(organization.full_name, "Engineering")
+        self.assertEqual(
+            [(membership.username, membership.access_level)
+             for membership in organization.memberships],
+            [("alice", "40")],
+        )
+        source._item_put.assert_called_once_with(
+            "gitlab/items/groups/1",
+            organization,
+        )
+
+    def test_organization_listing_reuses_cached_group(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.source_system = "GitLab"
+        group = SimpleNamespace(
+            id=1,
+            name="Engineering",
+            path="engineering",
+            full_name="Engineering",
+            description="Engineering group",
+        )
+        cached_organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="engineering",
+            full_name="Engineering",
+            description="Engineering group",
+        )
+        source._iter_all_groups = Mock(return_value=[group])
+        source._item_get = Mock(return_value=cached_organization)
+        source._item_put = Mock()
+        source._build_organization_from_group = Mock()
+
+        organizations = source._list_organizations_uncached()
+
+        self.assertEqual(organizations.members, [cached_organization])
+        source._build_organization_from_group.assert_not_called()
+        source._item_put.assert_not_called()
+
     def test_public_email_is_used_before_placeholder(self):
         source = object.__new__(GitLabMigrationSource)
         source.gitlab_api = SimpleNamespace(
