@@ -18,6 +18,7 @@ from fg_migration.core.canonical_types import (
     CanonicalRepoMembership,
     CanonicalRepoMemberships,
     CanonicalRepoOwner,
+    CanonicalUser,
 )
 from fg_migration.strategies.existing_forgejo_preserving_strategy import (
     ExistingForgejoPreservingStrategy,
@@ -478,6 +479,30 @@ class ForgejoDestinationOperationTests(unittest.TestCase):
 
 
 class PreservingStrategyTests(unittest.TestCase):
+    def make_preserving_strategy(self, existing_members, use_existing_teams=False):
+        strategy = object.__new__(ExistingForgejoPreservingStrategy)
+        strategy.migration_username = "migrator"
+        strategy.migration_config = SimpleNamespace(
+            USE_EXISTING_TEAMS=use_existing_teams
+        )
+        strategy.org_remapped_team_names = {}
+        strategy._team_members_cache = {}
+        strategy.migration_dest = SimpleNamespace(
+            iter_forgejo_team_members=Mock(return_value=existing_members)
+        )
+        return strategy
+
+    def make_team_definition(self, name="developers", permission=ForgejoPermission.WRITE):
+        return ForgejoTeamDefinition(
+            name=name,
+            description="",
+            permissions=ForgejoRolePermissionDefinition(
+                role=ForgejoRepositoryRole(permission.value.upper()),
+                permission=permission,
+            ),
+            allow_empty=False,
+        )
+
     def test_team_sequence_finds_first_available_name(self):
         strategy = object.__new__(ExistingForgejoPreservingStrategy)
 
@@ -508,6 +533,96 @@ class PreservingStrategyTests(unittest.TestCase):
         self.assertEqual(first, {"alice"})
         self.assertEqual(second, {"alice"})
         strategy.migration_dest.iter_forgejo_team_members.assert_called_once()
+
+    def test_conflicting_team_is_preserved_and_remapped_team_is_reused(self):
+        strategy = self.make_preserving_strategy(
+            [SimpleNamespace(login="legacy-user")]
+        )
+        organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="engineering",
+            full_name="Engineering",
+            description="",
+        )
+        existing_team = SimpleNamespace(id=1, name="developers")
+        definition = self.make_team_definition()
+
+        result = strategy._find_existing_org_team_for_new_users_matching(
+            organization,
+            {"developers": existing_team},
+            definition,
+            [CanonicalUser(username="alice")],
+        )
+
+        self.assertIsInstance(result, strategy.TeamMatchNoResult)
+        self.assertEqual(result.team_definition.name, "developers_migrated")
+        self.assertEqual(existing_team.name, "developers")
+        self.assertEqual(
+            strategy.org_remapped_team_names,
+            {"developers": "developers_migrated"},
+        )
+
+        migrated_team = SimpleNamespace(id=2, name="developers_migrated")
+        remapped_result = strategy._find_existing_org_team_for_new_users_matching(
+            organization,
+            {
+                "developers": existing_team,
+                "developers_migrated": migrated_team,
+            },
+            definition,
+            [CanonicalUser(username="alice")],
+        )
+
+        self.assertIsInstance(remapped_result, strategy.TeamMatchExactResult)
+        self.assertIs(remapped_result.matched_team, migrated_team)
+
+    def test_matching_existing_team_is_reused_when_enabled(self):
+        strategy = self.make_preserving_strategy(
+            [SimpleNamespace(login="alice")],
+            use_existing_teams=True,
+        )
+        organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="engineering",
+            full_name="Engineering",
+            description="",
+        )
+        existing_team = SimpleNamespace(id=1, name="developers")
+
+        result = strategy._find_existing_org_team_for_new_users_matching(
+            organization,
+            {"developers": existing_team},
+            self.make_team_definition(),
+            [CanonicalUser(username="alice")],
+        )
+
+        self.assertIsInstance(result, strategy.TeamMatchExactResult)
+        self.assertIs(result.matched_team, existing_team)
+
+    def test_owner_team_with_only_migration_user_is_reused(self):
+        strategy = self.make_preserving_strategy(
+            [SimpleNamespace(login="migrator")]
+        )
+        organization = CanonicalOrganization(
+            source_system="GitLab",
+            source_type="Group",
+            username="engineering",
+            full_name="Engineering",
+            description="",
+        )
+        existing_team = SimpleNamespace(id=1, name="owners")
+
+        result = strategy._find_existing_org_team_for_new_users_matching(
+            organization,
+            {"owners": existing_team},
+            self.make_team_definition("owners", ForgejoPermission.OWNER),
+            [CanonicalUser(username="alice")],
+        )
+
+        self.assertIsInstance(result, strategy.TeamMatchExactResult)
+        self.assertIs(result.matched_team, existing_team)
 
 
 class FlattenedHierarchyStrategyTests(unittest.TestCase):
