@@ -6,6 +6,7 @@ from fg_migration.adapters.forgejo_types import (
     ForgejoPermission,
     ForgejoRepositoryRole,
     ForgejoRolePermissionDefinition,
+    ForgejoTeamDefinition,
 )
 from fg_migration.core.canonical_types import (
     CanonicalOrganization,
@@ -228,6 +229,7 @@ class StrategyHelperTests(unittest.TestCase):
             team_definitions={},
             add_role_mapping=Mock(),
             add_team_mapping=Mock(),
+            import_individual_user_collaborator=Mock(),
             get_active_user=Mock(
                 return_value=SimpleNamespace(login="migration-user")
             ),
@@ -251,6 +253,128 @@ class StrategyHelperTests(unittest.TestCase):
         permission = strategy.resolve_forgejo_permission(source, "30")
 
         self.assertEqual(permission, ForgejoPermission.WRITE)
+
+    def test_default_strategy_grants_direct_access_only_to_unteamed_users(self):
+        strategy, source, destination, _role = self.make_strategy()
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+        memberships = CanonicalRepoMemberships(
+            source_system="GitLab",
+            members=[
+                CanonicalRepoMembership(
+                    username="alice",
+                    repository=repo,
+                    hierarchy=None,
+                    access_level="30",
+                ),
+                CanonicalRepoMembership(
+                    username="bob",
+                    repository=repo,
+                    hierarchy=None,
+                    access_level="30",
+                ),
+            ],
+        )
+        existing_collaborators = {7}
+
+        strategy.handle_missing_accessors(
+            source,
+            repo,
+            memberships,
+            {"alice"},
+            existing_collaborators,
+        )
+
+        destination.import_individual_user_collaborator.assert_called_once_with(
+            existing_collaborator_ids=existing_collaborators,
+            accessor=memberships.members[1],
+            source_repo=repo,
+            forgejo_permissions=ForgejoPermission.WRITE,
+        )
+
+    def test_default_strategy_does_not_attach_team_with_non_accessor_members(self):
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+        memberships = CanonicalRepoMemberships(
+            source_system="GitLab",
+            members=[
+                CanonicalRepoMembership(
+                    username="alice",
+                    repository=repo,
+                    hierarchy=None,
+                    access_level="30",
+                )
+            ],
+        )
+        org_team = SimpleNamespace(id=3, name="developers")
+        destination = SimpleNamespace(
+            resolve_forgejo_repo_owner=Mock(
+                return_value=SimpleNamespace(username="group")
+            ),
+            iter_forgejo_collaborators=Mock(return_value=[]),
+            iter_forgejo_teams_in_repository=Mock(return_value=[]),
+            get_active_user=Mock(
+                return_value=SimpleNamespace(login="migration-user")
+            ),
+            iter_forgejo_teams=Mock(return_value=[org_team]),
+            iter_forgejo_team_members=Mock(
+                return_value=[
+                    SimpleNamespace(login="alice"),
+                    SimpleNamespace(login="unrelated-user"),
+                ]
+            ),
+            forgejo_team_to_role_mapper=Mock(),
+            forgejo_add_team_to_repository=Mock(return_value=True),
+        )
+        strategy = object.__new__(AccessLevelAccessMappingStrategy)
+        strategy.migration_dest = destination
+        strategy.migration_config = SimpleNamespace(
+            ADD_EMPTY_TEAMS_TO_REPOSITORIES=False,
+        )
+        strategy.should_remove_migration_user_from_owners_team = Mock(
+            return_value=False
+        )
+        strategy.handle_missing_accessors = Mock()
+        source = SimpleNamespace(
+            list_repository_accessors=Mock(return_value=memberships)
+        )
+        team_definition = SimpleNamespace(
+            permissions=SimpleNamespace(permission=ForgejoPermission.WRITE)
+        )
+
+        with patch(
+            "fg_migration.strategies.access_level_mapping_strategy."
+            "ForgejoTeamDefinition.from_team",
+            return_value=team_definition,
+        ):
+            strategy.import_repository_accessors(source, repo)
+
+        destination.forgejo_add_team_to_repository.assert_not_called()
+        strategy.handle_missing_accessors.assert_called_once()
 
     def test_custom_role_without_fuzzy_mapping_is_skipped(self):
         strategy, source, destination, _role = self.make_strategy()
