@@ -376,6 +376,87 @@ class StrategyHelperTests(unittest.TestCase):
         destination.forgejo_add_team_to_repository.assert_not_called()
         strategy.handle_missing_accessors.assert_called_once()
 
+    def test_default_strategy_attaches_team_when_all_members_are_accessors(self):
+        repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://gitlab.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token=None,
+            source_system="GitLab",
+            source_id="1",
+        )
+        memberships = CanonicalRepoMemberships(
+            source_system="GitLab",
+            members=[
+                CanonicalRepoMembership(
+                    username="alice",
+                    repository=repo,
+                    hierarchy=None,
+                    access_level="30",
+                )
+            ],
+        )
+        org_team = SimpleNamespace(id=3, name="developers")
+        destination = SimpleNamespace(
+            resolve_forgejo_repo_owner=Mock(
+                return_value=SimpleNamespace(username="group")
+            ),
+            iter_forgejo_collaborators=Mock(return_value=[]),
+            iter_forgejo_teams_in_repository=Mock(return_value=[]),
+            get_active_user=Mock(
+                return_value=SimpleNamespace(login="migration-user")
+            ),
+            iter_forgejo_teams=Mock(return_value=[org_team]),
+            iter_forgejo_team_members=Mock(
+                return_value=[SimpleNamespace(login="alice")]
+            ),
+            forgejo_team_to_role_mapper=Mock(),
+            forgejo_add_team_to_repository=Mock(return_value=True),
+            import_individual_user_collaborator=Mock(),
+        )
+        strategy = object.__new__(AccessLevelAccessMappingStrategy)
+        strategy.migration_dest = destination
+        strategy.migration_config = SimpleNamespace(
+            ADD_EMPTY_TEAMS_TO_REPOSITORIES=False,
+        )
+        strategy.should_remove_migration_user_from_owners_team = Mock(
+            return_value=False
+        )
+        strategy.handle_missing_accessors = Mock()
+        source = SimpleNamespace(
+            list_repository_accessors=Mock(return_value=memberships)
+        )
+        team_definition = SimpleNamespace(
+            permissions=SimpleNamespace(permission=ForgejoPermission.WRITE)
+        )
+
+        with patch(
+            "fg_migration.strategies.access_level_mapping_strategy."
+            "ForgejoTeamDefinition.from_team",
+            return_value=team_definition,
+        ):
+            strategy.import_repository_accessors(source, repo)
+
+        destination.forgejo_add_team_to_repository.assert_called_once_with(
+            owner_username="group",
+            repo_name="repo",
+            team_name="developers",
+        )
+        destination.import_individual_user_collaborator.assert_not_called()
+        strategy.handle_missing_accessors.assert_called_once_with(
+            migration_source=source,
+            source_repo=repo,
+            repo_accessors=memberships,
+            all_team_usernames={"alice"},
+            existing_collaborator_ids=set(),
+        )
+
     def test_custom_role_without_fuzzy_mapping_is_skipped(self):
         strategy, source, destination, _role = self.make_strategy()
         custom = ForgejoRepositoryRole("CUSTOM", is_custom=True)
@@ -385,6 +466,40 @@ class StrategyHelperTests(unittest.TestCase):
 
         self.assertIsNone(permission)
         destination.add_role_mapping.assert_not_called()
+
+    def test_custom_team_role_uses_nearest_role_when_fuzzy_mapping_is_enabled(self):
+        strategy, source, destination, _role = self.make_strategy()
+        custom_role = ForgejoRepositoryRole("CUSTOM", is_custom=True)
+        nearest_role = ForgejoRepositoryRole("DEVELOPER")
+        mapped_team_definition = object()
+        source.get_repository_role.return_value = custom_role
+        source.get_nearest_repository_role = Mock(return_value=nearest_role)
+        destination.add_team_mapping.side_effect = (
+            lambda map_from_role, to_role:
+                destination.team_definitions.__setitem__(
+                    map_from_role,
+                    mapped_team_definition,
+                )
+        )
+        strategy.migration_config.ALLOW_FUZZY_AUTH_DOWNGRADE = True
+        strategy.migration_config.ALLOW_FUZZY_AUTH_UPGRADE = False
+
+        team_definition = strategy._get_forgejo_team_definition(
+            migration_source=source,
+            source_access_level="99",
+            fuzzy=True,
+        )
+
+        self.assertIs(team_definition, mapped_team_definition)
+        source.get_nearest_repository_role.assert_called_once_with(
+            source_access_level="99",
+            allow_downgrade=True,
+            allow_upgrade=False,
+        )
+        destination.add_team_mapping.assert_called_once_with(
+            map_from_role=custom_role,
+            to_role=nearest_role,
+        )
 
     def test_team_members_are_added_once_and_cached(self):
         destination = SimpleNamespace(
