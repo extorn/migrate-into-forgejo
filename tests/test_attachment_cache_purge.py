@@ -8,6 +8,7 @@ from pyforgejo.core.api_error import ApiError
 
 import purge_forgejo
 import migrate
+import create_push_mirrors
 from fg_migration.core.canonical_types import (
     CanonicalOrganization,
     CanonicalOrganizations,
@@ -368,13 +369,51 @@ class PurgeAndCliTests(unittest.TestCase):
         )
 
     def test_migrate_cli_without_config_returns_one(self):
-        with patch("migrate.os.path.exists", return_value=False):
+        with patch("migrate.docopt", return_value={}), patch(
+            "migrate.os.path.exists",
+            return_value=False,
+        ):
             self.assertEqual(migrate.main(), 1)
 
     def test_purge_cli_without_config_returns_one(self):
-        with patch("purge_forgejo.os.path.exists", return_value=False):
+        with patch("purge_forgejo.docopt", return_value={}), patch(
+            "purge_forgejo.os.path.exists",
+            return_value=False,
+        ):
             self.assertEqual(purge_forgejo.main(), 1)
 
+    def test_migrate_help_does_not_require_config(self):
+        with patch("migrate.docopt", side_effect=SystemExit(0)), patch(
+            "migrate.os.path.exists",
+            return_value=False,
+        ) as path_exists:
+            with self.assertRaises(SystemExit) as error:
+                migrate.main()
+
+        self.assertEqual(error.exception.code, 0)
+        path_exists.assert_not_called()
+
+    def test_purge_help_does_not_require_config(self):
+        with patch("purge_forgejo.docopt", side_effect=SystemExit(0)), patch(
+            "purge_forgejo.os.path.exists",
+            return_value=False,
+        ) as path_exists:
+            with self.assertRaises(SystemExit) as error:
+                purge_forgejo.main()
+
+        self.assertEqual(error.exception.code, 0)
+        path_exists.assert_not_called()
+
+    def test_push_mirror_help_does_not_require_config(self):
+        with patch("create_push_mirrors.docopt", side_effect=SystemExit(0)), patch(
+            "create_push_mirrors.os.path.exists",
+            return_value=False,
+        ) as path_exists:
+            with self.assertRaises(SystemExit) as error:
+                create_push_mirrors.main()
+
+        self.assertEqual(error.exception.code, 0)
+        path_exists.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

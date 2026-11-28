@@ -34,6 +34,8 @@ SCRIPT_VERSION = "0.2"
 
 def main() -> int:
     """Main function"""
+    args = docopt(__doc__)
+
     #######################
     # CONFIG SECTION START
     #######################
@@ -51,7 +53,6 @@ def main() -> int:
     # CONFIG SECTION END
     #######################
 
-    args = docopt(__doc__)
     # control debug logging
     fg_print.IS_DEBUG = bool(args["--debug"])
 

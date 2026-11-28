@@ -1,106 +1,119 @@
-# Automated Migration to Forgejo for Users,Organizations,Teams,Repositories,...
+# GitLab and GitHub migration to Forgejo
 
-*   Currently only GitLab is implemented as a data source, but implementing support for others in a modular way is possible and relatively trivial, even for a non python developer such as myself. See [README-Developers.md](./README-Developers.md)
+This tool migrates users, organizations, repositories, and repository access from
+GitLab or GitHub to Forgejo. GitHub.com and GitHub Enterprise Server are supported.
+It uses the source APIs and [pyforgejo](https://codeberg.org/harabat/pyforgejo) to
+interact with Forgejo.
 
-## Preamble
+GitLab and GitHub are the source systems currently supported out of the box. If
+you want to migrate from another source-control system, you can write an adapter
+for it; see [README-Developers.md](./README-Developers.md) for the adapter
+interface and implementation steps. Adapters for other systems are not included
+by default.
 
-This script uses Source System APIs and a combination of [pyforgejo](https://codeberg.org/harabat/pyforgejo) and python `requests` (where necessary) to migrate all data from that system to Forgejo.
+The migration can import source users and organizations visible to the configured
+credentials, map repository access through Forgejo teams or direct collaborators,
+and use Forgejo's built-in repository migration for repository content. The exact
+content transferred depends on the source platform and the capabilities of the
+Forgejo migration API. SSH and GPG keys and user avatars are also supported where
+the source provides them. Newly created users receive a temporary password that
+they must change at first login.
 
-This script currently supports GitLab, including migration of:
+Access is limited to what the configured source credentials can see. For GitLab,
+an administrator token is needed to enumerate all instance users; a non-admin
+token limits discovery to accessible projects and groups.
 
-Repositories
+See [README-Developers.md](./README-Developers.md) for the current code layout and
+notes on adding a source adapter.
 
-*   Code, Issues, Labels, Milestones, Pull requests, Releases, Mirror & Wiki (this is part of the internal Forgejo migration)
-*   All Accessors (i.e. users) - assigned to Teams and given access to match your mapping specification
+## Setup and usage
 
-Users
+Run commands from the repository root, where `.migrate.ini` is stored. Create a
+virtual environment and install the runtime dependencies:
 
-*   Public SSH keys, PGP Keys
-*   Avatars for any **NEWLY** (because it requires the script to login as that user to upload the avatar) created users
-*   _all users will have a temporary password assigned and need to change it on first use_
-
-Groups
-
-*   Both organisational Groups and team Groups as Forgejo Organizations and Forgejo Teams respectively.
-*   Roles are defined according to your configured specification, mapping Gitlab users with any given source access level to those roles as you decide
-
-Tested with GitLab Version 18.11 and Forgejo Version 15.0.2
-
-## Note
-
-The code has been written in such a way as to facilitate painless extension to load from **any** source control system of your choice by implementing only the code to load the data from that system.
-
-## **Usage**
-
-### How to use with venv
-
-To keep your local system clean, it is preferrable to use a virtual environment.
-You can follow these steps:
-
-N.b, on windows in cmd or powershell, run `migration/bin/activate`, not `source migration/bin/activate`
-
-```
-python3 -m venv migration
-source migration/bin/activate
-python3 -m pip install -r requirements.txt
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
-and you call the scripts using `--help`:
+On macOS or Linux, activate it with `source .venv/bin/activate`. Copy the
+configuration example below into `.migrate.ini`, then set the Forgejo and source
+credentials and choose the source with `source=gitlab` or `source=github`.
 
-*   `./migrate.py --help`
-*   `./purge_forgejo.py --help` **Note**: Use this to wipe certain types of, or all, data from the .migrate.ini defined Forgejo instance
+The help commands work without `.migrate.ini`. Create the file before running a
+migration or destructive maintenance command.
+
+```powershell
+python .\migrate.py --help
+python .\migrate.py --all
+python .\purge_forgejo.py --help
+```
+
+`purge_forgejo.py` deletes Forgejo data; review its options carefully before
+running it. `create_push_mirrors.py` is a separate GitLab/Forgejo utility;
+push-mirror operations are not covered by automated tests.
+
+The migration CLI supports `--users`, `--groups`, `--projects`, `--membership`,
+and `--attachments` individually, or `--all`. `--refresh-cache` ignores cached
+source listings, and `--from-start` restarts checkpointed steps from the
+beginning. `--notify` asks Forgejo to notify users when accounts are created.
+Attachments are optional; the tool finds linked uploads in issues, pull/merge
+requests, and comments, and can match supported GitHub upload and repository
+asset links, including GitHub Enterprise URLs.
 
 ## Running the tests
 
 The test suite uses Python's built-in `unittest` module, so no test framework
-installation is required.
-
-Create or activate the project virtual environment, then run:
-
-```powershell
-& .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-Run one test module while developing:
+installation is required. Install the optional development tools (Coverage.py
+and Pylint) in the active virtual environment:
 
 ```powershell
-& .\.venv\Scripts\python.exe -m unittest tests.test_source_adapters -v
+python -m pip install -r requirements-dev.txt
 ```
 
-The tests use mocks for GitLab and Forgejo API calls, so they do not require a
-running server or live credentials. **Note**: Use this to wipe certain types of, or all, data from the .migrate.ini defined Forgejo instance
-*   `./create_push_mirrors.py --help`  **NOTE**: **I have not used this script, it might work, it might not. It ONLY supports GitLab**
+Run the unit tests:
 
-The migration CLI also supports:
+```powershell
+python -m unittest discover -s tests -v
+```
 
-* `--refresh-cache` - ignore cached source listings and fetch them again
-* `--from-start` - restart checkpointed steps from the first item
-* `--attachments` - copy uploaded files linked in issues, merge/pull requests, and comments into Forgejo
+Measure line and branch coverage, then open `htmlcov/index.html` for the
+browsable report:
 
-Attachment downloads are cached and existing Forgejo attachments are reused when a
-rerun encounters the same file. Archived repositories are scanned first and only
-temporarily unarchived when linked files need to be migrated.
-GitHub attachment matching covers issue uploads, user images, and repository
-assets/files links, including GitHub Enterprise URLs configured as the source.
+```powershell
+python -m coverage run --branch --source=fg_migration,migrate,purge_forgejo -m unittest discover -s tests
+python -m coverage report -m
+python -m coverage html
+```
+
+Run Pylint:
+
+```powershell
+python -m pylint fg_migration tests migrate.py purge_forgejo.py create_push_mirrors.py
+```
+
+The tests mock GitLab, GitHub, and Forgejo API calls and do not require live
+credentials or running servers. Run a single test module with, for example,
+`python -m unittest tests.test_source_adapters -v`.
 
 ## Configuration Files
 
 ### **forgejo\_user\_roles.yaml**
 
-This file contains a list of all supported roles within Forgejo as defined by this script (you are not limited to any number by Forgejo itself.
-
-Please alter the values in this file to match your personal configuration desires, I've tried to set what I thought looked reasonable to me, but I'm confident you may wish to change any or all values. You can add as many roles as you wish or have as few as you wish with the caveat that there currently _**MUST**_ be a role with a team named _**Owners**_.
+This file defines the Forgejo team permission profiles used by the migration.
+You can customize the roles and permissions. Organizations need Forgejo's
+owner team (normally named `Owners`); the migration does not create owner teams.
 
 ### **gitlab\_forgejo\_roles\_map.yaml**
 
-This file contains a list of mappings from gitlab access levels to
-Forgejo roles as defined in the forgejo\_user\_roles.yaml file. Feel free
-to change the values in this, add more or delete them as you wish to match
-your requirements.
+This file maps GitLab access levels to roles defined in
+`forgejo_user_roles.yaml`. It is only used when GitLab is the source.
 
-### **.migrate.ini file**
+### `.migrate.ini`
 
-You need to create a configuration file called `.migrate.ini` and store it in the same directory of the script.
+Create `.migrate.ini` in the repository root before running a migration,
+purge, or mirror operation.
 
 :bulb:
 `.migrate.ini` is listed in `.gitignore`.
@@ -150,11 +163,12 @@ forgejo_token = <your-forgejo-token>
 [gitlab]
 
 # GitLab website url
-gitlab_url = https://gitlab.example.com <http[s]://hostname[:port][/path]>
-### Either a GitLab token OR admin user and password are required for migrate, but push mirrors requires user and password at present
+gitlab_url = https://gitlab.example.com
+### GitLab API access token (required for GitLab API operations).
 gitlab_token = <your-gitlab-token>
-gitlab_admin_user = <gitlab-admin-user>
-gitlab_admin_pass = <your-gitlab-password>
+### Optional credentials for Git operations over HTTPS (for example, when cloning private repositories).
+#gitlab_admin_user = <gitlab-username>
+#gitlab_admin_pass = <gitlab-password-or-token>
 ### Which protocol should git connect to gitlab using? <ssh/https>
 #gitlab_sync_connection_type = https
 
@@ -170,7 +184,7 @@ gitlab_admin_pass = <your-gitlab-password>
 
 [github]
 
-# GitHub.com or GitHub Enterprise Server URL
+# Required when source=github; use your GitHub Enterprise Server base URL if applicable.
 #github_url=https://github.com
 # GitHub personal access token
 #github_token=<your-github-token>
@@ -178,17 +192,6 @@ gitlab_admin_pass = <your-gitlab-password>
 #github_api_max_page_size=100
 # Seconds before a GitHub API request times out
 #github_api_request_timeout=60
-
-GitHub requests automatically retry timeouts and server errors. Primary or secondary
-rate limits are reported and the migration waits for `Retry-After`, `X-RateLimit-Reset`,
-or a short default delay before retrying.
-
-GitLab users use a public email or admin-visible email when available; otherwise the
-placeholder address is retained. Private avatars and uploads are downloaded through
-the authenticated GitLab session, while 404 responses and sign-in HTML are treated as
-unavailable files rather than valid downloads.
-GitLab-hosted avatars are requested without thumbnail-size parameters; Gravatar and
-GitHub avatar requests use 512px images and avoid generated placeholder avatars.
 
 [migrate]
 
@@ -202,12 +205,10 @@ source=gitlab
 ### If True, Add all Forgejo organisation teams to the repository owned by their organization, not just those with current users
 #add_empty_teams_to_repositories=False
 
-### If an organization team exists matching the role of a user being imported:
-### False: the original team will be renamed with suffix _old
-### True: the users will be added to the existing team
-### Notes:
-###  1. that team (including existing users will gain repository access)
-###  2. OWNER Role teams cannot be renamed out of the way (you'll get warning if there are existing users in an OWNER Role team for the Organization)
+### When an access-level team name already exists:
+### False: rename it so the migration team can use its name.
+### True: reuse it; its existing members may gain access to migrated repositories.
+### preserve_existing_teams never renames existing teams; it uses names such as _migrated.
 ### use_existing_teams=False
 
 ### When creating collaborators, are teams permitted to utilise the Forgejo nearest neighbor permission?
@@ -223,7 +224,8 @@ source=gitlab
 #allow_fuzzy_auth_upgrade=False
 
 ### Define how the Organizations, Teams and Users are created (see comments in strategies files for examples)
-# Pick one of [access_level,strict_access_level,no_teams,preserve_existing_teams,flatten_source_team_hierarchy]
+# Pick one of: access_level, strict_access_level, no_teams,
+# preserve_existing_teams, flatten_source_team_hierarchy
 #
 # If you encounter a bug in a strategy, please let me know so it can be fixed for other people (ideally, send me a fix ;-) ).
 #
@@ -239,49 +241,46 @@ source=gitlab
 ### Cache source listings for this many hours; use --refresh-cache to bypass it
 #source_cache_hours=24
 
-Source listings and individual repositories, organizations, and users are cached as
-they are read. An interrupted run can reuse completed items instead of fetching them
-again. Use `--refresh-cache` to ignore source cache entries.
-Cache entries are versioned JSON files. Passwords and API tokens are never written into
-the cache; they are restored from `.migrate.ini` on each run.
-
 ### Resume interrupted users, organizations, and repository steps automatically
 #enable_checkpoints=True
 
-Resume warnings show the last item, the next restart position, and the number of
-earlier items skipped. If the checkpointed item is no longer listed, the step
-restarts from the beginning and reports that change.
-
-
-
 [migrate.gitlab]
 
-### If True, users found matching ^project_[0-9]{2}_bot_[a-zA-Z0-9]{32}$ or in list ignored_gitlab_system_users will NOT be imported, but generate a warning instead
+### If True, matching GitLab system users are skipped with a warning.
 #ignore_gitlab_system_users=False
 
-### All exact matches on this list will not be imported (if ignore_gitlab_system_users=True)
-#ignored_gitlab_system_users="GitLab-Admin-Bot,ghost,support-bot,alert-bot,GitLabDuo"
+### Exact usernames to skip when ignore_gitlab_system_users=True.
+#gitlab_system_users="GitLab-Admin-Bot,ghost,support-bot,alert-bot,GitLabDuo"
 ```
+
+Source listings and individual repositories, organizations, and users are cached
+under `.cache/` for the configured number of hours. Use `--refresh-cache` to
+ignore those entries. Cache files are versioned, and configured credentials are
+not stored in them.
+
+Checkpoints can resume user, organization, and repository steps after an
+interruption. `--from-start` restarts checkpointed steps from the beginning.
+
+GitHub API requests retry timeouts and server errors and observe GitHub rate
+limit retry information when provided. GitLab user email and avatar visibility
+depends on token permissions; unavailable uploads and sign-in pages are not
+treated as valid downloads.
 
 ### Credits and fork information
 
-This is a fork of [https://github.com/GEANT/gitlab-to-forgejo,](https://github.com/GEANT/gitlab-to-forgejo,) but the changes are now so substantial that it isn't mergeable upstream as a 'patch' any more.
+This project is based on [GEANT/gitlab-to-forgejo](https://github.com/GEANT/gitlab-to-forgejo).
+It supports GitLab and GitHub source adapters, configurable access-mapping
+strategies, source caching and checkpoints, and optional linked-attachment
+migration. Repository content is transferred through Forgejo's built-in
+migration service rather than custom issue, label, and milestone import code.
 
-Some of the key Changes:
+Thanks to [Elowarp](https://github.com/Elowarp), with help from
+[Hugo Martel](https://github.com/HugoMartel), for the fixes associated with
+[PR #2](https://github.com/extorn/migrate-into-forgejo/pull/2) to
+[extorn/migrate-into-forgejo](https://github.com/extorn/migrate-into-forgejo),
+which were carried forward into this project.
 
-*   ~I've re-added support for issues, milestones and labels, though don't use these myself.~
-*   I've added support for gitlab client certificate authentication (for when the server is behind a proxy enforcing this)
-*   I've added support for forgejo client certificate authentication (for when the server is behind a proxy enforcing this)
-*   I've updated this script to use the new API for forgejo (2.0+).
-*   I tried to make minimal changes initially, but in the end, I have refactored it to the point it is now a reusable more modular migration engine
-*   Added support for user PGP and GPG key import, though don't use these myself.
-*   **Added support for importing Organization Teams and Users to match GitLab Users and Gitlab Groups, assigning using Roles based on gitlab access level.**
-*   **Added support for applying Collaboration entries for Repositories based on the Users' membership of Gitlab Group and or Project**
-*   **Multiple strategies exist for migration of  Teams and Users (pick in config file). To add your own shouldn't be too taxing**
-*   **Added support for User avatar migration**
-*   Adding a different source to migrate from is now much easier, just implement your own MigrationSource class and swap from GitLabMigrationSource in migrate.py.
-
-Note:
-
-*   I have added warnings where users are found that I think are likely to be gitlab system users. They are imported anyway by default, but you're made aware. You can choose to filter out gitlab system users from the migration.
-*   I have not yet re-added support for custom import of labels, milestones since this is handled inside the core Forgejo migration of a repository.
+Selected bug fixes and reliability improvements were also backported from
+[nekromoff/forgejo-importer](https://github.com/nekromoff/forgejo-importer) and
+adapted to this project's existing architecture; its broader architectural
+rewrite was not adopted.

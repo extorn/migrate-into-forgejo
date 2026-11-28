@@ -1,12 +1,13 @@
 # This is a yaml format file. While easy to read, these files use indentation to provide structure so be careful
 # when editing not to break the format.
 #
-# NOTE: VALID VALUES for all except OWNERS:
-# permission [read,write,admin]
-# permission is used when adding a collaborator
+# `permission` uses read, write, or admin for collaborators and regular teams.
+# `owner` is reserved for Forgejo's built-in owner team and cannot be used to
+# create or edit a team.
 #
-# units [read,write,none]
-# units are used when defining a team. If you didn't provide any, the team would fall back to using the more coarse grained permission value described above.
+# `units_map` assigns per-unit permissions; this example uses read, write,
+# admin, owner, and none. If omitted, the team falls back to the coarser
+# `permission` value above.
 #
 
 roles:

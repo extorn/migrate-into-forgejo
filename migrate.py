@@ -17,7 +17,7 @@ Options
   --groups      migrate groups
   --projects    migrate projects
   --membership  migrate project membership
-  --attachments copy source-uploaded files linked in issues and comments
+  --attachments  copy source-uploaded files linked in issues, pull requests, and comments
   --all         migrate all
   --notify      send notification to users
   --refresh-cache  ignore cached source listings and fetch them again
@@ -44,6 +44,7 @@ SCRIPT_VERSION = "1.0.0"
 
 def main() -> int:
     """Main function"""
+    args = docopt(__doc__)
 
     #######################
     # CONFIG SECTION START
@@ -61,7 +62,6 @@ def main() -> int:
     # CONFIG SECTION END
     #######################
 
-    args = docopt(__doc__)
     # control debug logging
     if args["--debug"]:
         fg_print.IS_DEBUG = True

@@ -1,7 +1,8 @@
 # This is a yaml format file. While easy to read, these files use indentation to provide structure so be careful
 # when editing not to break the format.
 gitlab_access_levels:
-  # A list of all gitlab user access levels with the appropriate mapping to a Forgejo user Role
+  # Standard GitLab access levels mapped to Forgejo roles. Add other access
+  # levels used by your GitLab instance if you want to map them explicitly.
   # NOTE: the Forgejo ROLES are the headings in forgejo_user_roles.yaml, and must match exactly.
 
   50:

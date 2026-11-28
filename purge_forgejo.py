@@ -46,6 +46,8 @@ def ask_confirmation() -> bool:
 
 def main() -> int:
     """Main function"""
+    args = docopt(__doc__)
+
     #######################
     # CONFIG SECTION START
     #######################
@@ -60,9 +62,6 @@ def main() -> int:
     # CONFIG SECTION END
     #######################
 
-
-    #print(repr(__doc__))
-    args = docopt(__doc__)
     # control debug logging
     if args["--debug"]:
         fg_print.IS_DEBUG=True
