@@ -192,6 +192,7 @@ class CanonicalRepo:
     source_id:str
     # source_type - what is this type defined as at source e.g. for gitlab, Project
     source_type: str = "Repository"
+    is_archived: bool = False
 
     def get_safe_username(self) -> str:
         """Get Forgejo safe username"""

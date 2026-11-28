@@ -379,7 +379,8 @@ class GitLabMigrationSource(MigrationSource):
                                      auth_username=auth_username,
                                      auth_password=auth_password,
                                      auth_token=auth_token,
-                                     source_type="Project")
+                                     source_type="Project",
+                                     is_archived=bool(getattr(project, "archived", False)))
                 repos.append(repo)
                 seen_repos_map[repo.source_id] = repo.name
         except IterativeFetchError:

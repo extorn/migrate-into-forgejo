@@ -18,7 +18,10 @@ from fg_migration.adapters.forgejo_types import (ForgejoApiBuilder, ForgejoPermi
 from fg_migration.core.migration_source_type import MigrationSource
 from fg_migration.core.canonical_types import (CanonicalOrganizations, CanonicalRepo,
                                                CanonicalSystemUser)
-from fg_migration.adapters.destination_forgejo import ForgejoDestination
+from fg_migration.adapters.destination_forgejo import (
+    ForgejoDestination,
+    RepoMigrationStillRunning,
+)
 from fg_migration.core.config_types import MigrationConfig
 
 
@@ -294,7 +297,8 @@ class Migrator:
 
 
     def _run_inbuilt_repo_import(self, source_repo: CanonicalRepo):
-        """Run the inbuilt import on the project"""
+        """Run the inbuilt import on the project.
+        Returns False if Forgejo is still migrating it in the background."""
 
         # get either the Forgejo User or Organization name as appropriate
         # for this gitlab project owner
@@ -308,7 +312,7 @@ class Migrator:
                 f"Importing {source_repo.source_system} {source_repo.name}."
                 f" Failed to locate Forgejo repository owner for repository "
                 f"{source_repo.get_safe_username()}")
-            return
+            return True
 
 
         if not forgejo_owner.is_complete():
@@ -319,7 +323,7 @@ class Migrator:
                 f"Importing {source_repo.source_system} {source_repo.name}. "
                 f"Located incomplete Forgejo repository owner for repository"
                 f" {source_repo.get_safe_username()}")
-            return
+            return True
 
 
         if not self.migration_dest.forgejo_repo_exists(forgejo_owner=forgejo_owner,
@@ -328,23 +332,30 @@ class Migrator:
             fg_print.info(f"Importing {source_repo.source_system} {source_repo.source_type}"
                           f" {source_repo.name} from {source_repo.clone_url}...")
 
-            imported_repo : Repository = self.migration_dest.repo_migrate(
-                                        source_repo=source_repo,
-                                        forgejo_owner=forgejo_owner,
-                                        service="gitlab",
-                                        issues=True,
-                                        labels=True,
-                                        milestones=True,
-                                        mirror=False,
-                                        pull_requests=True,
-                                        releases=True,
-                                        wiki=True,
-                                )
-            if imported_repo is not None:
-                fg_print.info(
-                    f"{source_repo.source_system} {source_repo.source_type}"
-                    f" {source_repo.get_safe_username()} imported from {source_repo.clone_url}"
-                    f" and available at {imported_repo.clone_url}")
+            try:
+                imported_repo : Repository = self.migration_dest.repo_migrate(
+                                            source_repo=source_repo,
+                                            forgejo_owner=forgejo_owner,
+                                            service="gitlab",
+                                            issues=True,
+                                            labels=True,
+                                            milestones=True,
+                                            mirror=False,
+                                            pull_requests=True,
+                                            releases=True,
+                                            wiki=True,
+                                    )
+                if imported_repo is not None:
+                    fg_print.info(
+                        f"{source_repo.source_system} {source_repo.source_type}"
+                        f" {source_repo.get_safe_username()} imported from "
+                        f"{source_repo.clone_url}"
+                        f" and available at {imported_repo.clone_url}")
+                    return True
+                return False
+            except RepoMigrationStillRunning:
+                return False
+        return True
 
 
 
@@ -585,6 +596,7 @@ class Migrator:
 
         source_repo : CanonicalRepo
         for source_repo in source_repos:
+            still_migrating = False
 
             if import_repo_content:
                 if source_repo.is_individual:
@@ -595,7 +607,8 @@ class Migrator:
                                   f" from owner {source_repo.owner_name}")
 
                 # import project repo
-                self._run_inbuilt_repo_import(source_repo=source_repo)
+                if not self._run_inbuilt_repo_import(source_repo=source_repo):
+                    still_migrating = True
 
                 # Handled by inbuilt repo migration
                 # import labels
@@ -623,3 +636,18 @@ class Migrator:
             self.access_mapping_strategy.import_repository_accessors(
                                                 migration_source=self.migration_source,
                                                 source_repo=source_repo)
+            if source_repo.is_archived:
+                if still_migrating:
+                    fg_print.warning(
+                        f"Not archiving {source_repo.name} while Forgejo is still "
+                        "migrating it; rerun after migration completes"
+                    )
+                else:
+                    forgejo_owner = self.migration_dest.resolve_forgejo_repo_owner(
+                        source_repo=source_repo
+                    )
+                    if forgejo_owner is not None:
+                        self.migration_dest.forgejo_archive_repo(
+                            forgejo_owner=forgejo_owner,
+                            repo=source_repo,
+                        )

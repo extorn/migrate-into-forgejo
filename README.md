@@ -111,6 +111,8 @@ forgejo_token = <your-forgejo-token>
 #forgejo_api_max_page_size=50
 # Seconds before a Forgejo API request times out
 #forgejo_api_request_timeout=60
+# Seconds before a long-running Forgejo repository migration times out
+#forgejo_migrate_timeout=3600
 
 
 [gitlab]

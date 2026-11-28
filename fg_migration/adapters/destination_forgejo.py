@@ -5,6 +5,7 @@ import os
 import random
 import string
 from typing import Iterator
+import httpx
 from pyforgejo.core import RequestOptions
 from requests import RequestException
 from typing_extensions import deprecated
@@ -33,6 +34,10 @@ from fg_migration.adapters.forgejo_types import (ApiPaginator, ForgejoPermission
                                                 ForgejoTeamDefinition, ForgejoTeamRoleBuilder,
                                                 ForgejoTeamRoleMapper)
 from fg_migration.utils.utils import get_union_values_as_str
+
+
+class RepoMigrationStillRunning(Exception):
+    """Raised when Forgejo continues a repository migration after the API times out."""
 
 
 class ForgejoDestination:
@@ -393,6 +398,34 @@ class ForgejoDestination:
         return False
 
 
+    def forgejo_archive_repo(
+        self, forgejo_owner: CanonicalRepoOwner, repo: CanonicalRepo
+    ) -> bool:
+        repo_name = repo.get_safe_username()
+        try:
+            repository = self.fg_api.repository.repo_get(
+                owner=forgejo_owner.username, repo=repo_name
+            )
+            if getattr(repository, "archived", False):
+                return True
+            self.fg_api.repository.repo_edit(
+                owner=forgejo_owner.username,
+                repo=repo_name,
+                archived=True,
+            )
+            fg_print.info(
+                f"Repository {forgejo_owner.username}/{repo_name} archived"
+            )
+            return True
+        except (ApiError, RequestException) as e:
+            detail = self._get_exception_detail(e)
+            fg_print.error(
+                f"Failed to archive repository "
+                f"{forgejo_owner.username}/{repo_name}: {detail}"
+            )
+            return False
+
+
 
     @deprecated("Not currently used")
     def forgejo_label_exists(self, owner: str, repo: str, labelname: str) -> bool:
@@ -688,8 +721,22 @@ class ForgejoDestination:
                                                 service=service,
                                                 uid=forgejo_owner.id, # deprecated (only in for backwards compatability reasons)
                                                 wiki=wiki,
+                                                request_options={
+                                                    "timeout_in_seconds":
+                                                        self.forgejo_config.REPO_MIGRATE_TIMEOUT
+                                                },
                                         )
             return repo
+        except httpx.TimeoutException as e:
+            fg_print.warning(
+                f"Forgejo did not answer within "
+                f"{self.forgejo_config.REPO_MIGRATE_TIMEOUT}s. "
+                "Repository migration may still be running in the background."
+            )
+            raise RepoMigrationStillRunning(
+                f"Repository migration timed out for "
+                f"{source_repo.get_safe_username()}"
+            ) from e
         except (ApiError, RequestException) as e:
             detail = self._get_exception_detail(e)
             fg_print.error(f"{source_repo.source_system} {source_repo.source_type}"

@@ -66,6 +66,7 @@ class ForgejoConfig:
     FORGEJO_API_TOKEN : str
     API_MAX_PAGE_SIZE : int
     API_REQUEST_TIMEOUT : int
+    REPO_MIGRATE_TIMEOUT : int
 
 
     @classmethod
@@ -86,6 +87,8 @@ class ForgejoConfig:
                                                      fallback=50),
             API_REQUEST_TIMEOUT = config.getint(section, option="forgejo_api_request_timeout",
                                                  fallback=60),
+            REPO_MIGRATE_TIMEOUT = config.getint(section, option="forgejo_migrate_timeout",
+                                                  fallback=3600),
         )
 
 
