@@ -11,6 +11,7 @@ from fg_migration.adapters.destination_forgejo import (
 )
 from fg_migration.core.config_types import ForgejoConfig
 from fg_migration.core.canonical_types import CanonicalRepo, CanonicalRepoOwner
+from fg_migration.services.migrator import Migrator
 
 
 class RepoMigrationTests(unittest.TestCase):
@@ -57,6 +58,44 @@ class RepoMigrationTests(unittest.TestCase):
             kwargs["request_options"]["timeout_in_seconds"],
             3600,
         )
+
+    def test_migrator_passes_source_specific_service(self):
+        migrator = object.__new__(Migrator)
+        owner = CanonicalRepoOwner(username="group", id=1)
+        source_repo = CanonicalRepo(
+            is_individual=False,
+            username="repo",
+            name="repo",
+            description="",
+            owner_name="group",
+            clone_url="https://github.example/group/repo.git",
+            is_private=False,
+            auth_password=None,
+            auth_username=None,
+            auth_token="token",
+            source_system="GitHub",
+            source_id="1",
+            source_type="Repository",
+        )
+        migrator.migration_source = SimpleNamespace(
+            migration_service=Mock(return_value="github")
+        )
+        migrator.migration_dest = SimpleNamespace(
+            resolve_forgejo_repo_owner=Mock(return_value=owner),
+            forgejo_repo_exists=Mock(return_value=False),
+            repo_migrate=Mock(
+                return_value=SimpleNamespace(
+                    clone_url="https://forgejo/group/repo.git"
+                )
+            ),
+        )
+
+        result = migrator._run_inbuilt_repo_import(source_repo)
+
+        self.assertTrue(result)
+        migrator.migration_dest.repo_migrate.assert_called_once()
+        kwargs = migrator.migration_dest.repo_migrate.call_args.kwargs
+        self.assertEqual(kwargs["service"], "github")
 
     def test_archived_source_repository_is_archived_in_forgejo(self):
         destination = object.__new__(ForgejoDestination)

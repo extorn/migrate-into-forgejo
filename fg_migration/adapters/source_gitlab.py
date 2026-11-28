@@ -391,6 +391,9 @@ class GitLabMigrationSource(MigrationSource):
     def get_source_system_name(self) -> str:
         return self.source_system
 
+    def migration_service(self) -> str:
+        return "gitlab"
+
 
 
     @override

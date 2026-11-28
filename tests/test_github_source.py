@@ -5,6 +5,10 @@ from fg_migration.adapters.source_github import GitHubMigrationSource
 
 
 class GitHubSourceTests(unittest.TestCase):
+    def test_migration_service_is_github(self):
+        source = object.__new__(GitHubMigrationSource)
+
+        self.assertEqual(source.migration_service(), "github")
     def test_permission_mapping(self):
         source = object.__new__(GitHubMigrationSource)
 

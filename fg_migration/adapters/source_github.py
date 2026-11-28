@@ -132,6 +132,9 @@ class GitHubMigrationSource(MigrationSource):
     def get_source_system_name(self) -> str:
         return self.source_system
 
+    def migration_service(self) -> str:
+        return "github"
+
     def list_mapped_forgejo_repository_roles(self) -> set:
         return {
             ForgejoRepositoryRole(role)

@@ -6,6 +6,11 @@ from fg_migration.core.canonical_types import CanonicalRepoMembership, Hierarchy
 
 
 class GitLabMembershipTests(unittest.TestCase):
+    def test_migration_service_is_gitlab(self):
+        source = object.__new__(GitLabMigrationSource)
+
+        self.assertEqual(source.migration_service(), "gitlab")
+
     def test_non_admin_project_listing_requests_membership_only(self):
         source = object.__new__(GitLabMigrationSource)
         source.gitlab_config = SimpleNamespace(API_MAX_PAGE_SIZE=50)

@@ -339,7 +339,7 @@ class Migrator:
                 imported_repo : Repository = self.migration_dest.repo_migrate(
                                             source_repo=source_repo,
                                             forgejo_owner=forgejo_owner,
-                                            service="gitlab",
+                                            service=self.migration_source.migration_service(),
                                             issues=True,
                                             labels=True,
                                             milestones=True,

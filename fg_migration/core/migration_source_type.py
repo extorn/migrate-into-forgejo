@@ -16,6 +16,10 @@ class MigrationSource(ABC):
         """Name of the source system, e.g. gitlab - used for logging"""
 
     @abstractmethod
+    def migration_service(self) -> str:
+        """Forgejo migration service name, e.g. gitlab or github."""
+
+    @abstractmethod
     def list_repositories(self) -> list[CanonicalRepo]:
         """Build and return a full list of repositories extracted"""
 
