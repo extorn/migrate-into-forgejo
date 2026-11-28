@@ -254,6 +254,98 @@ class GitLabMembershipTests(unittest.TestCase):
         self.assertEqual(items, [{"id": 1}])
         self.assertFalse(calls["membership"])
 
+    def test_group_iterators_use_their_paginated_gitlab_endpoints(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        group_list = Mock()
+        project_group_list = Mock()
+        subgroup_list = Mock()
+        descendant_group_list = Mock()
+        source.gitlab_api = SimpleNamespace(
+            groups=SimpleNamespace(list=group_list)
+        )
+        project = SimpleNamespace(
+            groups=SimpleNamespace(list=project_group_list)
+        )
+        group = SimpleNamespace(
+            subgroups=SimpleNamespace(list=subgroup_list),
+            descendant_groups=SimpleNamespace(list=descendant_group_list),
+        )
+
+        iterators = [
+            (lambda: source._iter_all_groups(), group_list),
+            (
+                lambda: source._iter_all_groups_of_project(project),
+                project_group_list,
+            ),
+            (
+                lambda: source._iter_all_sub_groups_of_group(group),
+                subgroup_list,
+            ),
+            (
+                lambda: source._iter_all_descendant_groups_of_group(group),
+                descendant_group_list,
+            ),
+        ]
+        expected_calls = [
+            unittest.mock.call(page=1, per_page=2),
+            unittest.mock.call(page=2, per_page=2),
+        ]
+
+        for iterator_factory, list_method in iterators:
+            with self.subTest(list_method=list_method):
+                first_page = [object(), object()]
+                second_page = [object()]
+                list_method.side_effect = [first_page, second_page]
+
+                self.assertEqual(
+                    list(iterator_factory()),
+                    first_page + second_page,
+                )
+                self.assertEqual(list_method.call_args_list, expected_calls)
+                list_method.reset_mock()
+
+    def test_member_iterators_use_paginated_membership_endpoints(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_config = SimpleNamespace(API_MAX_PAGE_SIZE=2)
+        source.gitlab_api = SimpleNamespace()
+        group_member_list = Mock()
+        project_member_list = Mock()
+        group = SimpleNamespace(
+            members_all=SimpleNamespace(list=group_member_list)
+        )
+        project = SimpleNamespace(
+            members_all=SimpleNamespace(list=project_member_list)
+        )
+        expected_calls = [
+            unittest.mock.call(page=1, per_page=2),
+            unittest.mock.call(page=2, per_page=2),
+        ]
+
+        iterators = [
+            (
+                lambda: source._iter_all_members_of_group(group),
+                group_member_list,
+            ),
+            (
+                lambda: source._iter_all_members_of_project(project),
+                project_member_list,
+            ),
+        ]
+
+        for iterator_factory, list_method in iterators:
+            with self.subTest(list_method=list_method):
+                first_page = [object(), object()]
+                second_page = [object()]
+                list_method.side_effect = [first_page, second_page]
+
+                self.assertEqual(
+                    list(iterator_factory()),
+                    first_page + second_page,
+                )
+                self.assertEqual(list_method.call_args_list, expected_calls)
+                list_method.reset_mock()
+
     def test_repository_memberships_keep_highest_access_level(self):
         inherited = CanonicalRepoMembership(
             username="alice",
