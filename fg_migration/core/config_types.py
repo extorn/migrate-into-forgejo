@@ -19,6 +19,8 @@ class MigrationConfig:
     ACCESS_MAPPING_STRATEGY:str
     UPDATE_EXISTING_USER_AVATARS:bool
     RESET_MISSING_USER_AVATARS:bool
+    SOURCE_CACHE_HOURS:int
+    ENABLE_CHECKPOINTS:bool
 
     @classmethod
     def from_config(cls, config:configparser.RawConfigParser, section:str="migrate"):
@@ -49,6 +51,10 @@ class MigrationConfig:
                 section, option="update_existing_user_avatars", fallback=False),
             RESET_MISSING_USER_AVATARS = config.getboolean(
                 section, option="reset_missing_user_avatars", fallback=False),
+            SOURCE_CACHE_HOURS = config.getint(
+                section, option="source_cache_hours", fallback=24),
+            ENABLE_CHECKPOINTS = config.getboolean(
+                section, option="enable_checkpoints", fallback=True),
         )
 
 @dataclass(frozen=True)

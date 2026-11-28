@@ -23,9 +23,12 @@ from fg_migration.adapters.destination_forgejo import (
     RepoMigrationStillRunning,
 )
 from fg_migration.core.config_types import MigrationConfig
+from fg_migration.core.checkpoint import Checkpoint
 
 
 class Migrator:
+    checkpoint_cache = None
+    from_start = False
     """This class is the migration engine mapping data from MigrationSource implementation
         to the ForgejoDestination implementation"""
 
@@ -426,7 +429,14 @@ class Migrator:
         fg_print.info(f"Found {len(users)} {self.migration_source.get_source_system_name()} users")
 
         user : CanonicalSystemUser
-        for user in users:
+        checkpoint = Checkpoint(
+            self.checkpoint_cache, "users", self.from_start
+        )
+        resume = checkpoint.resume_index([user.username for user in users])
+        for index, user in enumerate(users, start=1):
+            if index - 1 < resume:
+                continue
+            checkpoint.mark(user.username)
 
             fg_print.info(f"Importing {user.source_system} user {user.username}"
                           f" as {user.get_safe_username()}...")
@@ -473,6 +483,7 @@ class Migrator:
 
             # import public keys if possible
             self._import_user_keys(user=user)
+        checkpoint.finish()
 
         # Now print all the newly created users details (so they can be
         #  copied and pasted as needed into a spreadsheet perhaps)
@@ -558,8 +569,18 @@ class Migrator:
         group_names = [org.username for org in canonical_organizations.members]
         fg_print.info(f"Importing groups... {group_names}")
 
-
-        for organization in canonical_organizations.members:
+        checkpoint = Checkpoint(
+            self.checkpoint_cache, "organizations", self.from_start
+        )
+        resume = checkpoint.resume_index(
+            [org.username for org in canonical_organizations.members]
+        )
+        for index, organization in enumerate(
+            canonical_organizations.members, start=1
+        ):
+            if index - 1 < resume:
+                continue
+            checkpoint.mark(organization.username)
             # create the Forgejo organization
             fg_print.info(f"Importing {organization.source_type} {organization.username}"
                           f" as Forgejo organization {organization.get_safe_username()}...")
@@ -585,6 +606,7 @@ class Migrator:
             # Finally, import those group members
             self.access_mapping_strategy.import_teams(migration_source=self.migration_source,
                                                       organization=organization)
+        checkpoint.finish()
 
 
 
@@ -595,7 +617,17 @@ class Migrator:
         source_repos : list[CanonicalRepo] = self.migration_source.list_repositories()
 
         source_repo : CanonicalRepo
-        for source_repo in source_repos:
+        checkpoint = Checkpoint(
+            self.checkpoint_cache, "repositories", self.from_start
+        )
+        resume = checkpoint.resume_index(
+            [str(repo.source_id) for repo in source_repos]
+        )
+        for index, source_repo in enumerate(source_repos, start=1):
+            if index - 1 < resume:
+                continue
+            checkpoint.mark(str(source_repo.source_id),
+                            f"{source_repo.owner_name}/{source_repo.name}")
             still_migrating = False
 
             if import_repo_content:
@@ -651,3 +683,4 @@ class Migrator:
                             forgejo_owner=forgejo_owner,
                             repo=source_repo,
                         )
+        checkpoint.finish()

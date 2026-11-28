@@ -1,11 +1,13 @@
 """A factory for the source system"""
 
 import configparser
+import hashlib
 from enum import StrEnum
 
 
 from fg_migration.adapters.gitlab_types import GitLabApiBuilder
 from fg_migration.core.config_types import GitLabConfig, GitLabMigrationConfig, MigrationConfig
+from fg_migration.core.json_cache import JsonCache
 from fg_migration.core.migration_source_type import MigrationSource
 from fg_migration.adapters.source_gitlab import GitLabMigrationSource
 
@@ -19,7 +21,12 @@ class SourceFactory:
         GITLAB = "gitlab"
 
     @staticmethod
-    def build_gitlab_source(config: configparser.RawConfigParser,) -> MigrationSource:
+    def build_gitlab_source(
+        config: configparser.RawConfigParser,
+        cache_dir: str | None = None,
+        refresh_cache: bool = False,
+        cache_hours: float = 24,
+    ) -> MigrationSource:
         """Builder for a GitLab source"""
         gitlab_config = GitLabConfig.from_config(config=config)
         migration_config_gitlab = GitLabMigrationConfig.from_config(config=config)
@@ -30,10 +37,24 @@ class SourceFactory:
         if not gl_conn_success:
             raise ConnectionError("Unable to connect to GitLab")
 
+        cache = None
+        if cache_dir is not None:
+            identity = hashlib.sha256(
+                f"{gitlab_config.GITLAB_URL}|{gitlab_config.GITLAB_TOKEN or ''}".encode()
+            ).hexdigest()
+            cache = JsonCache(
+                cache_dir=cache_dir,
+                identity=identity,
+                max_age_hours=cache_hours,
+                refresh=refresh_cache,
+            )
+
         return GitLabMigrationSource(
                                     gitlab_api=gl_api,
                                     gitlab_config=gitlab_config,
-                                    gitlab_migration_config=migration_config_gitlab)
+                                    gitlab_migration_config=migration_config_gitlab,
+                                    cache=cache,
+                                    refresh_cache=refresh_cache)
 
     SOURCE_BUILDERS = {
         SourceType.GITLAB: build_gitlab_source,
@@ -42,7 +63,10 @@ class SourceFactory:
     @staticmethod
     def build_migration_source(
         config: configparser.RawConfigParser,
-        migration_config: MigrationConfig
+        migration_config: MigrationConfig,
+        cache_dir: str | None = None,
+        refresh_cache: bool = False,
+        cache_hours: float = 24,
     ) -> MigrationSource:
         """
         Build an instance of MigrationSource
@@ -68,4 +92,9 @@ class SourceFactory:
             raise ValueError(
                 f"{err_msg}Supported migration sources: {valid_types}{dev_msg}") from exc
         builder = SourceFactory.SOURCE_BUILDERS[source_type]
-        return builder(config=config)
+        return builder(
+            config=config,
+            cache_dir=cache_dir,
+            refresh_cache=refresh_cache,
+            cache_hours=cache_hours,
+        )

@@ -51,6 +51,11 @@ and you call the scripts using `--help`:
 *   `./purge_forgejo.py --help` **Note**: Use this to wipe certain types of, or all, data from the .migrate.ini defined Forgejo instance
 *   `./create_push_mirrors.py --help`  **NOTE**: **I have not used this script, it might work, it might not. It ONLY supports GitLab**
 
+The migration CLI also supports:
+
+* `--refresh-cache` - ignore cached source listings and fetch them again
+* `--from-start` - restart checkpointed steps from the first item
+
 ## Configuration Files
 
 ### **forgejo\_user\_roles.yaml**
@@ -180,6 +185,12 @@ source=gitlab
 
 ### If True, reset existing Forgejo avatars when the source user has no usable avatar
 #reset_missing_user_avatars=False
+
+### Cache source listings for this many hours; use --refresh-cache to bypass it
+#source_cache_hours=24
+
+### Resume interrupted users, organizations, and repository steps automatically
+#enable_checkpoints=True
 
 
 

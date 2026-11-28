@@ -20,6 +20,7 @@ from fg_migration.core.canonical_types import (CanonicalGpgKey, CanonicalOrganiz
                                                CanonicalRepoMembership, CanonicalRepoMemberships,
                                                CanonicalSystemUser, CanonicalUser, HierarchyNode)
 from fg_migration.core.config_types import GitLabMigrationConfig, GitLabConfig
+from fg_migration.core.json_cache import JsonCache, dataclass_from_dict
 
 class GitLabMigrationSource(MigrationSource):
     """A Gitlab implementation of a MigrationSource for Forgejo.
@@ -35,12 +36,38 @@ class GitLabMigrationSource(MigrationSource):
     def __init__(self,
                  gitlab_api:gitlab.Gitlab,
                  gitlab_config:GitLabConfig,
-                 gitlab_migration_config:GitLabMigrationConfig):
+                 gitlab_migration_config:GitLabMigrationConfig,
+                 cache:JsonCache|None=None,
+                 refresh_cache:bool=False):
         self.gitlab_api = gitlab_api
         self.gitlab_config = gitlab_config
         self.gitlab_migration_config = gitlab_migration_config
+        self.cache = cache
+        self.refresh_cache = refresh_cache
         self.access_level_role_map = self._load_access_levels_roles_map(
             path=self.gitlab_migration_config.ACCESS_LEVELS_TO_FORGEJO_ROLES_MAP_FILE_PATH)
+
+
+    def _cached_dataclass_list(self, key: str, cls, loader):
+        if self.cache is not None:
+            value = self.cache.get(key)
+            if value is not None:
+                return [dataclass_from_dict(item, cls) for item in value]
+        result = loader()
+        if self.cache is not None:
+            self.cache.put(key, result)
+        return result
+
+
+    def _cached_dataclass(self, key: str, cls, loader):
+        if self.cache is not None:
+            value = self.cache.get(key)
+            if value is not None:
+                return dataclass_from_dict(value, cls)
+        result = loader()
+        if self.cache is not None:
+            self.cache.put(key, result)
+        return result
 
     def _load_access_levels_roles_map(self, path: str) -> dict[int,ForgejoRepositoryRole]:
         with open(path, "r", encoding="utf-8") as f:
@@ -332,6 +359,14 @@ class GitLabMigrationSource(MigrationSource):
 
     @override
     def list_repositories(self) -> list[CanonicalRepo]:
+        return self._cached_dataclass_list(
+            "gitlab/repositories",
+            CanonicalRepo,
+            self._list_repositories_uncached,
+        )
+
+
+    def _list_repositories_uncached(self) -> list[CanonicalRepo]:
         # projects: list[gitlab.v4.objects.Project] = self.gitlab_api.projects.list(get_all=True)
         # fg_print.info(f"Found {len(projects)} gitlab projects"
         #               f" as user {self.gitlab_api.user.username}")
@@ -537,6 +572,16 @@ class GitLabMigrationSource(MigrationSource):
 
     @override
     def list_repository_accessors(self, repo:CanonicalRepo) -> CanonicalRepoMemberships:
+        return self._cached_dataclass(
+            f"gitlab/repository-accessors/{repo.source_id}",
+            CanonicalRepoMemberships,
+            lambda: self._list_repository_accessors_uncached(repo),
+        )
+
+
+    def _list_repository_accessors_uncached(
+        self, repo:CanonicalRepo
+    ) -> CanonicalRepoMemberships:
         # gitlab project = forgejo repo
         project: gitlab.v4.objects.Project = self.gitlab_api.projects.get(id=repo.source_id)
         fg_print.debug(f"Listing accessors for project id {repo.source_id}, "
@@ -648,6 +693,14 @@ class GitLabMigrationSource(MigrationSource):
 
     @override
     def list_organizations(self) -> CanonicalOrganizations:
+        return self._cached_dataclass(
+            "gitlab/organizations",
+            CanonicalOrganizations,
+            self._list_organizations_uncached,
+        )
+
+
+    def _list_organizations_uncached(self) -> CanonicalOrganizations:
         organizations = CanonicalOrganizations(
             source_type="Groups",
             members=[]
@@ -678,6 +731,14 @@ class GitLabMigrationSource(MigrationSource):
 
     @override
     def list_system_users(self) -> list[CanonicalSystemUser]:
+        return self._cached_dataclass_list(
+            "gitlab/users",
+            CanonicalSystemUser,
+            self._list_system_users_uncached,
+        )
+
+
+    def _list_system_users_uncached(self) -> list[CanonicalSystemUser]:
         # users: list[gitlab.v4.objects.User] = self.gitlab_api.users.list(get_all=True)
         canonical_users : list[CanonicalSystemUser] = []
         try:

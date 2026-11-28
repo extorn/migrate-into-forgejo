@@ -4,7 +4,7 @@
 # and collaborators from GitLab to Forgejo
 #
 """
-Usage: migrate.py [--debug] [--users] [--groups] [--projects] [--membership] [--all] [--notify]
+Usage: migrate.py [--debug] [--users] [--groups] [--projects] [--membership] [--all] [--notify] [--refresh-cache] [--from-start]
        migrate.py --help
 
 Migration script to import users, groups, projects, and group/user membership
@@ -19,6 +19,8 @@ Options
   --membership  migrate project membership
   --all         migrate all
   --notify      send notification to users
+  --refresh-cache  ignore cached source listings and fetch them again
+  --from-start     restart checkpointed steps from the beginning
 """
 import os
 import configparser
@@ -31,6 +33,7 @@ from fg_migration.core.migration_source import SourceFactory
 from fg_migration.core.config_types import (ForgejoConfig, MigrationConfig)
 from fg_migration.adapters.destination_forgejo import ForgejoDestination
 from fg_migration.services.migrator import Migrator
+from fg_migration.core.json_cache import JsonCache
 
 from fg_migration.utils import fg_print
 
@@ -69,7 +72,17 @@ def main() -> int:
 
     try:
         migration_source = SourceFactory.build_migration_source(config=config,
-                                                                migration_config=migration_config)
+                                                                migration_config=migration_config,
+                                                                cache_dir=os.path.join(
+                                                                    ".cache",
+                                                                    migration_config.MIGRATION_SOURCE,
+                                                                ),
+                                                                refresh_cache=bool(
+                                                                    args["--refresh-cache"]
+                                                                ),
+                                                                cache_hours=(
+                                                                    migration_config.SOURCE_CACHE_HOURS
+                                                                ))
     except ValueError as e:
         fg_print.error(f"{e}")
         return 1
@@ -89,6 +102,13 @@ def main() -> int:
                         migration_source=migration_source,
                         migration_dest=migration_dest,
                         fg_api_builder=fg_api_builder)
+    if migration_config.ENABLE_CHECKPOINTS:
+        migrator.checkpoint_cache = JsonCache(
+            cache_dir=os.path.join(".cache", "checkpoints"),
+            identity=f"{forgejo_config.FORGEJO_URL}|{migration_config.MIGRATION_SOURCE}",
+            max_age_hours=365 * 24,
+        )
+    migrator.from_start = bool(args["--from-start"])
 
     run_users = args["--users"] or args["--all"]
     run_groups = args["--groups"] or args["--all"]
