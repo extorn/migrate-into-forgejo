@@ -424,6 +424,37 @@ class GitHubSourceBehaviorTests(unittest.TestCase):
 
 
 class GitLabSourceBehaviorTests(unittest.TestCase):
+    def test_group_extraction_omits_ignored_system_users(self):
+        source = object.__new__(GitLabMigrationSource)
+        source.gitlab_migration_config = SimpleNamespace(
+            IGNORE_GITLAB_SYSTEM_USERS=True,
+        )
+        source._iter_all_members_of_group = Mock(return_value=[
+            SimpleNamespace(username="alice", access_level=40),
+            SimpleNamespace(username="ghost", access_level=50),
+        ])
+        source._is_ignore_gitlab_user = Mock(
+            side_effect=lambda username: username == "ghost"
+        )
+        group = SimpleNamespace(
+            path="engineering",
+            full_name="Engineering",
+            description="Engineering group",
+        )
+
+        organization = source._build_organization_from_group(group)
+
+        self.assertEqual(organization.source_system, "GitLab")
+        self.assertEqual(organization.username, "engineering")
+        self.assertEqual([user.username for user in organization.members], ["alice"])
+        self.assertEqual(
+            [
+                (membership.username, membership.access_level)
+                for membership in organization.memberships
+            ],
+            [("alice", "40")],
+        )
+
     def test_public_email_is_used_before_placeholder(self):
         source = object.__new__(GitLabMigrationSource)
         source.gitlab_api = SimpleNamespace(
